@@ -1,0 +1,59 @@
+name: Gerar APK da TV
+
+on:
+  workflow_dispatch:        # botão "Run workflow" na aba Actions
+  push:
+    branches: [main]
+    paths-ignore: ['README-TV.md']
+
+permissions:
+  contents: write           # para publicar o APK em Releases
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: android-actions/setup-android@v3
+
+      - name: Instalar dependências
+        run: npm install
+
+      - name: Montar a interface (www)
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+        run: node scripts/build-web.mjs
+
+      - name: Criar o projeto Android e ajustar para TV
+        run: |
+          npx cap add android
+          node scripts/patch-android.mjs
+          npx cap sync android
+
+      - name: Usar sempre a mesma assinatura (permite atualizar sem desinstalar)
+        run: |
+          mkdir -p ~/.android
+          cp assets/debug.keystore ~/.android/debug.keystore
+
+      - name: Compilar o APK
+        run: |
+          cd android
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../CinemaStation-TV.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CinemaStation-TV-apk
+          path: CinemaStation-TV.apk
+
+      - name: Publicar em Releases (link fixo para a TV baixar)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: tv-${{ github.run_number }}
+          name: CinemaStation TV ${{ github.run_number }}
+          files: CinemaStation-TV.apk
+          make_latest: true
