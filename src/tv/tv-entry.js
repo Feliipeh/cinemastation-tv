@@ -1,0 +1,221 @@
+// CinemaStation TV: no Android TV não existe o "core.js" do Electron.
+// Este arquivo cria o mesmo objeto window.api usando só internet (TMDB, AniList, Jikan, Cinemeta)
+// e armazenamento local, para a interface do desktop rodar quase sem mudanças.
+import { Capacitor } from '@capacitor/core';
+import { App } from '@capacitor/app';
+import { AppLauncher } from '@capacitor/app-launcher';
+
+const BUILD = __TV_VERSION__;
+const LS = window.localStorage;
+const rj = (k, d) => { try { const v = JSON.parse(LS.getItem(k)); return v ?? d; } catch { return d; } };
+const wj = (k, v) => { try { LS.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const say = t => { try { toast(t); } catch { console.log(t); } };   // toast() vem do app.js
+const doc = document.documentElement;
+doc.classList.add('tvapp');
+if (LS.getItem('cs:lite') !== '0') doc.classList.add('lite');   // modo leve ligado por padrão: TVs simples agradecem
+
+// ---------------- configuração (a chave do TMDB pode vir embutida no build) ----------------
+let CFG = null;
+const cfg = () => (CFG ||= fetch('/config.json').then(r => r.json()).catch(() => ({})));
+const tmdbKey = async () => (await cfg()).tmdbKey || LS.getItem('tmdbKey') || '';
+
+// ---------------- TMDB ----------------
+const tcache = new Map();
+async function tmdb(endpoint, params = {}) {
+  const key = await tmdbKey(); if (!key) throw new Error('nokey');
+  const url = new URL('https://api.themoviedb.org/3' + endpoint), headers = {};
+  if (key.length > 40) headers.Authorization = 'Bearer ' + key; else url.searchParams.set('api_key', key);
+  url.searchParams.set('language', 'pt-BR');
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') url.searchParams.set(k, v);
+  const ck = url.pathname + url.search, hit = tcache.get(ck);
+  if (hit && Date.now() - hit.t < 20 * 60 * 1000) return hit.v;
+  let r;
+  for (let i = 0; i < 4; i++) { r = await fetch(url.href, { headers }); if (r.status !== 429) break; await sleep(1200 * (i + 1)); }
+  if (!r.ok) throw new Error('tmdb ' + r.status);
+  const v = await r.json(); tcache.set(ck, { t: Date.now(), v }); return v;
+}
+
+// ---------------- Jikan (MyAnimeList) e AniList ----------------
+const jcache = new Map(), jflight = new Map(); let jlast = 0, jchain = Promise.resolve();
+function jget(ep, params = {}) {
+  const url = new URL('https://api.jikan.moe/v4' + ep); for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') url.searchParams.set(k, v);
+  const hit = jcache.get(url.href); if (hit && Date.now() - hit.t < 30 * 60 * 1000) return Promise.resolve(hit.v);
+  if (jflight.has(url.href)) return jflight.get(url.href);
+  const run = async () => {
+    let last = 'jikan';
+    for (let i = 0; i < 2; i++) {
+      const wait = Math.max(0, jlast + 500 - Date.now()); if (wait) await sleep(wait); jlast = Date.now();
+      const c = new AbortController(), t = setTimeout(() => c.abort(), 9000);
+      try {
+        const r = await fetch(url.href, { headers: { Accept: 'application/json' }, signal: c.signal }); clearTimeout(t);
+        if (r.status === 429 || r.status >= 500) { last = 'jikan HTTP ' + r.status; await sleep(1500); continue; }
+        if (!r.ok) throw new Error('jikan HTTP ' + r.status);
+        const v = await r.json(); jcache.set(url.href, { t: Date.now(), v }); return v;
+      } catch (e) { clearTimeout(t); last = e.name === 'AbortError' ? 'jikan demorou demais' : (e.message || 'jikan'); if (/HTTP 4/.test(last)) throw new Error(last); }
+    }
+    throw new Error(last);
+  };
+  const pr = jchain.then(run, run), done = pr.finally(() => jflight.delete(url.href)); jchain = pr.catch(() => {}); jflight.set(url.href, done); return done;
+}
+const uniqBy = a => { const s = new Set(); return a.filter(x => !s.has(x.mal_id) && s.add(x.mal_id)); };
+const members = (a, b) => (b.members || 0) - (a.members || 0);
+const before = c => a => (a.aired?.from || '').slice(0, 10) < c.start;
+const seasonNow = async () => uniqBy([...(await jget('/seasons/now', { filter: 'tv', limit: 25, page: 1, sfw: true })).data, ...(await jget('/seasons/now', { filter: 'tv', limit: 25, page: 2, sfw: true })).data]);
+const jikanKinds = {
+  newSeason: async c => (await seasonNow()).filter(a => !before(c)(a)).sort(members).slice(0, 25),
+  ongoing: async c => uniqBy([...(await seasonNow()).filter(before(c)), ...(await jget('/anime', { status: 'airing', type: 'tv', order_by: 'members', sort: 'desc', limit: 25, sfw: true })).data]).filter(before(c)).sort(members).slice(0, 25),
+  bestYear: async c => { const q = page => jget('/anime', { start_date: `${c.year}-01-01`, end_date: `${c.year}-12-31`, order_by: 'score', sort: 'desc', type: 'tv', min_score: 7, limit: 25, page, sfw: true }); return uniqBy([...(await q(1)).data, ...(await q(2)).data]).filter(a => (a.members || 0) >= 30000).slice(0, 25); },
+  topAll: async () => uniqBy([...(await jget('/top/anime', { type: 'tv', limit: 25, page: 1, sfw: true })).data, ...(await jget('/top/anime', { type: 'tv', limit: 25, page: 2, sfw: true })).data]),
+  topAiring: async () => (await jget('/top/anime', { filter: 'airing', limit: 25, sfw: true })).data,
+  topMovies: async () => (await jget('/top/anime', { type: 'movie', limit: 25, sfw: true })).data,
+};
+async function alQuery(args, page = 1) {
+  const q = `query { Page(page:${page}, perPage:25) { media(type:ANIME, isAdult:false, ${args}) { id idMal title{romaji english} format averageScore popularity episodes seasonYear description(asHtml:false) startDate{year month day} coverImage{extraLarge large} status } } }`;
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 10000);
+  try {
+    const r = await fetch('https://graphql.anilist.co', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ query: q }), signal: c.signal });
+    if (!r.ok) throw new Error('anilist HTTP ' + r.status); const j = await r.json(); if (j.errors) throw new Error('anilist: ' + j.errors[0].message); return j.data.Page.media.map(alNorm);
+  } catch (e) { throw new Error(e.name === 'AbortError' ? 'anilist demorou demais' : e.message); } finally { clearTimeout(t); }
+}
+const alNorm = m => ({ mal_id: m.idMal || 100000000 + m.id, title: m.title.romaji || m.title.english || '?', title_english: m.title.english, type: m.format === 'MOVIE' ? 'Movie' : 'TV', score: m.averageScore ? m.averageScore / 10 : 0, members: m.popularity || 0, aired: { from: m.startDate?.year ? `${m.startDate.year}-${String(m.startDate.month || 1).padStart(2, '0')}-${String(m.startDate.day || 1).padStart(2, '0')}T00:00:00+00:00` : '' }, year: m.seasonYear || m.startDate?.year || 0, synopsis: (m.description || '').replace(/<[^>]+>/g, ' '), images: { jpg: { large_image_url: m.coverImage?.extraLarge || m.coverImage?.large || '' } }, episodes: m.episodes || 0, src: 'anilist' });
+const alKinds = {
+  newSeason: c => alQuery(`season:${c.season}, seasonYear:${c.year}, format_in:[TV], sort:[POPULARITY_DESC]`),
+  ongoing: c => alQuery(`status:RELEASING, format_in:[TV], startDate_lesser:${c.year}${c.mm}01, sort:[POPULARITY_DESC]`),
+  bestYear: c => alQuery(`seasonYear:${c.year}, format_in:[TV], popularity_greater:20000, sort:[SCORE_DESC]`),
+  topAll: async () => uniqBy([...await alQuery('format_in:[TV], popularity_greater:100000, sort:[SCORE_DESC]', 1), ...await alQuery('format_in:[TV], popularity_greater:100000, sort:[SCORE_DESC]', 2)]),
+  topAiring: () => alQuery('status:RELEASING, format_in:[TV], popularity_greater:20000, sort:[SCORE_DESC]'),
+  topMovies: () => alQuery('format_in:[MOVIE], popularity_greater:50000, sort:[SCORE_DESC]'),
+};
+const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
+
+// ---------------- IMDb (via TMDB) e nota (via Cinemeta, o catálogo público do Stremio) ----------------
+let IDX = null, RAT = null, RTM = null, flushT = null;
+const idIdx = () => (IDX ||= rj('cs:imdb', {})), ratIdx = () => (RAT ||= rj('cs:imdbr', {})), rtIdx = () => (RTM ||= rj('cs:imdbrt', {}));
+const flushSoon = () => { clearTimeout(flushT); flushT = setTimeout(() => { if (IDX) wj('cs:imdb', IDX); if (RAT) wj('cs:imdbr', RAT); if (RTM) wj('cs:imdbrt', RTM); }, 2500); };
+async function imdbId(type, tmdbId) {
+  const idx = idIdx(), k = `${type}:${tmdbId}`;
+  if (idx[k] === undefined) { const e = await tmdb(`/${type === 'tv' ? 'tv' : 'movie'}/${tmdbId}/external_ids`); idx[k] = e.imdb_id || ''; flushSoon(); }
+  return idx[k];
+}
+
+// abre um link em outro app; devolve false se não existir app para ele (o plugin avisa com completed:false)
+const openUrl = async url => { try { const r = await AppLauncher.openUrl({ url }); return !(r && r.completed === false); } catch { return false; } };
+
+// ---------------- perfis (locais, no aparelho) ----------------
+const PK = 'cs:profiles';
+let CUR = null;
+const readP = () => rj(PK, { profiles: [], last: null });
+const pub = p => ({ id: p.id, name: p.name, avatar: p.avatar, legacy: false, hasPin: !!p.pinHash });
+const sha = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
+const mkSalt = () => [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
+const mkPin = async (p, pin) => { if (pin) { p.salt = mkSalt(); p.pinHash = await sha(p.salt + pin); } };
+
+// ---------------- window.api: mesmas chamadas do desktop ----------------
+const nope = async () => null;
+window.api = {
+  boot: async () => ({ watched: [], watchlist: [], state: CUR ? rj('cs:state:' + CUR, null) : null, hasKey: !!(await tmdbKey()) }),
+  saveState: async s => { if (CUR && !wj('cs:state:' + CUR, s)) say('Sem espaço para salvar o histórico neste aparelho.'); return true; },
+  setKey: async k => { LS.setItem('tmdbKey', (k || '').trim()); tcache.clear(); return !!(await tmdbKey()); },
+  tmdb: async (ep, p) => { try { return await tmdb(ep, p); } catch (e) { return { error: e.message }; } },
+  jikan: async (ep, p = {}) => { try { return await jget(ep, p); } catch (e) { return { error: e.message }; } },
+  animeList: async kind => {
+    if (!jikanKinds[kind]) return { error: 'lista desconhecida' };
+    const d = new Date(), q = Math.floor(d.getMonth() / 3), ctx = { year: d.getFullYear(), start: `${d.getFullYear()}-${String(q * 3 + 1).padStart(2, '0')}-01`, season: ['WINTER', 'SPRING', 'SUMMER', 'FALL'][q], mm: String(q * 3 + 1).padStart(2, '0') };
+    let e1 = ''; try { const data = await withTimeout(alKinds[kind](ctx), 15000, 'anilist demorou demais'); if (data.length) return { source: 'anilist', data }; e1 = 'anilist sem resultados'; } catch (e) { e1 = e.message; }
+    try { const data = await withTimeout(jikanKinds[kind](ctx), 25000, 'jikan demorou demais'); if (data.length) return { source: 'jikan', data, note: e1 }; return { error: `${e1} | jikan sem resultados` }; } catch (e) { return { error: `${e1} | ${e.message}` }; }
+  },
+  credits: async ({ type, tmdbId }) => {
+    try { const c = await tmdb(`/${type === 'tv' ? 'tv' : 'movie'}/${tmdbId}/credits`); const m = x => ({ id: x.id, name: x.name, p: x.profile_path || '' }); return { d: (c.crew || []).filter(x => x.job === 'Director').slice(0, 2).map(m), a: (c.cast || []).slice(0, 6).map(m) }; } catch (e) { return { error: e.message }; }
+  },
+  stream: async ({ type, tmdbId }) => { try { return { imdb: await imdbId(type, tmdbId) }; } catch (e) { return { imdb: '', error: e.message }; } },
+  rating: async ({ type, tmdbId }) => {
+    try {
+      const imdb = await imdbId(type, tmdbId); if (!imdb) return { imdb: '', rating: null, runtime: null };
+      const rats = ratIdx(), rts = rtIdx(); if (imdb in rats && imdb in rts) return { imdb, rating: rats[imdb], runtime: rts[imdb] };
+      const r = await fetch(`https://v3-cinemeta.strem.io/meta/${type === 'tv' ? 'series' : 'movie'}/${imdb}.json`);
+      if (r.status === 404) { rats[imdb] = null; rts[imdb] = null; flushSoon(); return { imdb, rating: null, runtime: null }; }
+      if (!r.ok) return { error: 'cinemeta ' + r.status };
+      const meta = (await r.json()).meta || {}, v = parseFloat(meta.imdbRating), rt = parseInt(meta.runtime);
+      rats[imdb] = isFinite(v) ? v : null; rts[imdb] = isFinite(rt) ? rt : null; flushSoon(); return { imdb, rating: rats[imdb], runtime: rts[imdb] };
+    } catch (e) { return { error: e.message }; }
+  },
+  openApp: async u => { if (/^(stremio|https):\/\//.test(u) && !(await openUrl(u))) say('Não consegui abrir o aplicativo.'); },
+  profiles: async () => { CUR = null; const d = readP(); return { profiles: d.profiles.map(pub), last: d.last }; },
+  createProfile: async ({ name, avatar, pin }) => { const d = readP(), id = 'p' + Date.now().toString(36), p = { id, name: (name || 'Perfil').trim().slice(0, 24), avatar: avatar || '🎬' }; await mkPin(p, pin); d.profiles.push(p); d.last = id; wj(PK, d); return pub(p); },
+  selectProfile: async ({ id, pin }) => {
+    const d = readP(), p = d.profiles.find(x => x.id === id); if (!p) return { ok: false, error: 'Perfil não encontrado' };
+    if (p.pinHash && (await sha(p.salt + (pin || ''))) !== p.pinHash) return { ok: false, error: 'PIN incorreto' };
+    CUR = id; d.last = id; wj(PK, d); return { ok: true, profile: pub(p) };
+  },
+  updateProfile: async ({ name, avatar, pin }) => { const d = readP(), p = d.profiles.find(x => x.id === CUR); if (!p) return null; if (name) p.name = name.trim().slice(0, 24); if (avatar) p.avatar = avatar; if (pin === null) { delete p.pinHash; delete p.salt; } else if (pin) await mkPin(p, pin); wj(PK, d); return pub(p); },
+  deleteProfile: async id => { const d = readP(); d.profiles = d.profiles.filter(x => x.id !== id); if (d.last === id) d.last = null; wj(PK, d); try { LS.removeItem('cs:state:' + id); } catch {} return true; },
+  appArgs: async () => ({ tv: true }),
+  setFullscreen: async () => true, fullscreen: async () => true,
+  onPlayerBack: () => {}, onUpdateReady: () => {},
+  // só existem no desktop:
+  configInfo: async () => ({ hasUserKey: !!LS.getItem('tmdbKey'), hasBundledKey: !!(await cfg()).tmdbKey, hasKey: !!(await tmdbKey()) }),
+  exportConfig: async () => ({ error: 'Só no computador.' }),
+  stremioStatus: async () => ({ server: false }), stremioStart: async () => ({ ok: false, how: 'tv' }),
+  updaterStatus: async () => ({ version: BUILD, url: '', fromFile: true }), updaterCheck: async () => ({ status: 'uptodate', current: BUILD }), updaterSetUrl: async () => true, updaterRestart: async () => true, updaterConfirm: async () => true,
+  importCsv: nope, openData: nope, pickCover: nope, exportProfile: nope, importProfile: nope,
+  saveTicket: async () => { throw new Error('indisponível na TV'); },
+};
+
+// ---------------- "Assistir": por enquanto abre o app do Stremio da própria TV ----------------
+// (o player integrado vem numa próxima etapa; aqui já testamos se o link abre direto no título)
+const stremioLink = (imdb, type, s, e) => type === 'tv' ? `stremio:///detail/series/${imdb}/${imdb}:${s}:${e}` : `stremio:///detail/movie/${imdb}/${imdb}`;
+window.TV_PLAY = async (it, s = 1, e = 1) => {
+  const r = await window.api.stream({ type: it.type, tmdbId: it.id });
+  if (!r.imdb) return say('Não achei o código IMDb deste título.');
+  say('Abrindo no Stremio da TV…');
+  if (!(await openUrl(stremioLink(r.imdb, it.type, s, e)))) say('Não consegui abrir o Stremio. Ele está instalado nesta TV?');
+};
+
+// ---------------- botão Voltar do controle ----------------
+const shown = q => { const e = document.querySelector(q); return !!e && !e.classList.contains('hidden'); };
+App.addListener('backButton', () => {
+  if (['#onboard', '#profiles', '#setup'].some(shown)) return App.exitApp();               // telas iniciais: Voltar sai do app
+  const layer = !!document.querySelector('.ask') || ['#modal', '#end', '#player'].some(shown) || (typeof PAGE !== 'undefined' && PAGE !== 'home');
+  if (!layer) return App.exitApp();                                                         // tela inicial sem nada aberto: sai
+  (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));   // o Modo TV já trata Esc como "voltar"
+});
+
+// ---------------- diagnóstico (descobrir como é a sua TV) ----------------
+const codecs = [['H.264', 'video/mp4; codecs="avc1.640028"'], ['HEVC / H.265', 'video/mp4; codecs="hvc1.1.6.L120.B0"'], ['VP9', 'video/webm; codecs="vp9"'], ['AV1', 'video/mp4; codecs="av01.0.05M.08"'], ['Dolby AC-3', 'audio/mp4; codecs="ac-3"'], ['Dolby E-AC-3', 'audio/mp4; codecs="ec-3"']];
+const canPlay = t => { try { return document.createElement('video').canPlayType(t) || 'não'; } catch { return '?'; } };
+function fpsTest(ms = 2500) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:0;top:40%;width:30vw;height:20vh;background:linear-gradient(90deg,#e11d48,#7c3aed);z-index:99999;will-change:transform;border-radius:16px;box-shadow:0 10px 40px #0008';
+    document.body.append(d); let last = performance.now(), n = 0, worst = 0; const t0 = last;
+    const step = t => { const dt = t - last; last = t; n++; if (dt > worst) worst = dt; d.style.transform = `translateX(${(Math.sin((t - t0) / 400) + 1) * 35}vw)`; if (t - t0 < ms) requestAnimationFrame(step); else { d.remove(); res({ fps: Math.round(n / ((t - t0) / 1000)), worst: Math.round(worst) }); } };
+    requestAnimationFrame(step);
+  });
+}
+function diagRows() {
+  const ua = navigator.userAgent, chrome = (ua.match(/Chrome\/([\d.]+)/) || [])[1] || '?', android = (ua.match(/Android ([\d.]+)/) || [])[1] || '?', model = (ua.match(/Android [\d.]+; ([^;)]+)/) || [])[1] || '?';
+  return [
+    ['App', 'CinemaStation TV ' + BUILD], ['Plataforma', `${Capacitor.getPlatform()}${Capacitor.isNativePlatform() ? ' (nativo)' : ''}`],
+    ['Android', android], ['Modelo (pelo sistema)', model], ['WebView (Chrome)', chrome],
+    ['Tela da página', `${innerWidth}x${innerHeight}  densidade ${devicePixelRatio}`], ['Tela física', `${screen.width}x${screen.height}`],
+    ['Memória / núcleos', `${navigator.deviceMemory ?? '?'} GB / ${navigator.hardwareConcurrency ?? '?'}`], ['Rede', `${navigator.onLine ? 'online' : 'offline'} ${navigator.connection?.effectiveType || ''}`],
+    ...codecs.map(([n, t]) => ['Vídeo/áudio ' + n, canPlay(t)]), ['Modo leve', doc.classList.contains('lite') ? 'ligado' : 'desligado'],
+  ];
+}
+function diagModal() {
+  const m = $('#modal'); m.classList.remove('hidden'); m.innerHTML = ''; m.onclick = e => { if (e.target === m) closeModal(); };
+  const box = el('div', { class: 'cedit diag' }), out = el('div', { class: 'drows' }), res = el('div', { class: 'dres' });
+  const paint = () => { out.innerHTML = ''; diagRows().forEach(([k, v]) => out.append(el('div', { class: 'drow' }, el('b', {}, k), el('span', {}, v)))); };
+  paint();
+  box.append(el('h2', {}, 'ℹ️ Diagnóstico da TV'), el('div', { style: 'color:var(--mut);font-size:13px;margin:4px 0 10px' }, 'Me envie uma foto desta tela ou os valores acima.'), out, res,
+    el('div', { class: 'crow', style: 'flex-wrap:wrap' },
+      el('button', { class: 'btn red', onclick: async () => { res.textContent = 'Medindo fluidez…'; const r = await fpsTest(); res.textContent = `Fluidez: ${r.fps} quadros/s · pior quadro ${r.worst} ms`; } }, '▶ Teste de fluidez'),
+      el('button', { onclick: async () => { res.textContent = (await openUrl('stremio:///')) ? 'Pedi para abrir o Stremio.' : 'Não abriu: o Stremio não parece instalado ou não aceita este link.'; } }, 'Abrir o Stremio'),
+      el('button', { onclick: async () => { res.textContent = (await openUrl(stremioLink('tt0111161', 'movie'))) ? 'Pedi para abrir um filme de teste no Stremio.' : 'Não abriu o filme: o Stremio não aceitou o link.'; } }, 'Testar filme no Stremio'),
+      el('button', { onclick: () => { const on = !doc.classList.contains('lite'); doc.classList.toggle('lite', on); LS.setItem('cs:lite', on ? '1' : '0'); paint(); } }, 'Alternar modo leve')));
+  m.append(el('div', { class: 'mbox' }, el('button', { class: 'mclose', onclick: closeModal }, '✕'), box));
+}
+{
+  const gear = document.getElementById('gear');
+  if (gear) { const b = document.createElement('button'); b.id = 'diagbtn'; b.title = 'Diagnóstico da TV'; b.textContent = 'ℹ️'; b.onclick = diagModal; gear.parentNode.insertBefore(b, gear); }
+}

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>CinemaStation</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="tg-bronze" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4b783"/><stop offset=".55" stop-color="#b8642a"/><stop offset="1" stop-color="#6e3a14"/></linearGradient>
+<linearGradient id="tg-silver" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#aeb6c6"/><stop offset="1" stop-color="#6f7788"/></linearGradient>
+<linearGradient id="tg-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff6b8"/><stop offset=".55" stop-color="#f0b429"/><stop offset="1" stop-color="#a86a05"/></linearGradient>
+<radialGradient id="tg-blue" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#8fd3ff"/><stop offset=".55" stop-color="#2a79d6"/><stop offset="1" stop-color="#143e86"/></radialGradient>
+</defs></svg>
+<header id="nav">
+  <div class="logo"><svg viewBox="0 0 40 40" width="34" height="34"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff3b5c"/><stop offset="1" stop-color="#ffb347"/></linearGradient></defs><path d="M20 2 36 11v18L20 38 4 29V11z" fill="url(#lg)"/><path d="M16 12.5 28 20l-12 7.5z" fill="#0b0b12"/></svg><span>CINEMA<b>STATION</b></span></div>
+  <nav id="tabs"><a data-page="home">Início</a><a data-page="tv">Séries</a><a data-page="movie">Filmes</a><a data-page="anime">Animes</a><a data-page="list">Minha lista</a></nav>
+  <div class="sp"></div>
+  <div id="searchbox"><button id="sbtn" title="Buscar">⌕</button><input id="sq" placeholder="Títulos, séries, filmes..."></div>
+  <button id="roombtn" title="Sala de cinema com amigos">👥</button>
+  <button id="gear" title="Meu perfil">🎬</button>
+</header>
+<main id="main"></main>
+<div id="pill" class="hidden"></div>
+<div id="toast"></div>
+<div id="updbar" class="hidden"></div>
+<div id="trophy" class="hidden"></div>
+<div id="modal" class="hidden"></div>
+
+<section id="player" class="hidden">
+    <div id="perr" class="hidden"></div>
+  <div id="pnext" class="hidden"></div>
+  <div id="rhud" class="hidden"></div><div id="rcount" class="hidden"></div><div id="rfloat"></div><div id="rpanel" class="hidden"></div>
+  <div id="pbar"><button id="pback">← Voltar</button><span id="ptitle"></span><span class="sp"></span><small class="phint" id="psrv"></small><small class="phint">Conta do Stremio: ícone do perfil no topo direito do site</small><button id="rbtn" class="hidden">👥 Sala</button><button id="papp">Abrir no app do Stremio</button><button id="pdone">✓ Terminei</button></div>
+</section>
+<section id="end" class="hidden"></section>
+<section id="profiles" class="hidden"></section>
+<section id="onboard" class="hidden"></section>
+<section id="setup" class="hidden"><div class="setupcard"><h1>CINEMA<b>STATION</b></h1><p>Para mostrar capas, séries e filmes, cole a chave gratuita do TMDB.<br><small>themoviedb.org → Configurações → API → "Chave da API" (ou o token de leitura).</small></p><div class="srow"><input id="keyin" placeholder="cole a chave aqui"><button id="keygo" class="btn red">Entrar</button></div></div></section>
+<script src="app.js"></script>
+</body>
+</html>

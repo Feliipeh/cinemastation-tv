@@ -1,0 +1,8 @@
+{
+  "appId": "com.cinemastation.tv",
+  "appName": "CinemaStation",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": { "enabled": true }
+  }
+}

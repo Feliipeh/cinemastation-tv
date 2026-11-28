@@ -1,0 +1,22 @@
+/* CinemaStation TV (Android TV / Google TV) */
+html.tvapp #roombtn{display:none!important}               /* a sala de cinema volta quando o player integrado existir */
+html.tvapp,html.tvapp body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+#diagbtn{height:38px;min-width:38px;border-radius:10px;font-size:18px;padding:0;margin-right:8px;display:flex;align-items:center;justify-content:center}
+.diag .drows{display:grid;gap:2px;margin:6px 0 12px}
+.diag .drow{display:flex;gap:14px;justify-content:space-between;padding:5px 10px;border-radius:8px;background:#ffffff0d;font-size:15px}
+.diag .drow b{color:var(--mut);font-weight:600}.diag .drow span{text-align:right;word-break:break-word}
+.diag .dres{min-height:22px;margin:0 0 10px;font-weight:700;color:#7dd3fc}
+/* modo leve: sem desfoque nem animações pesadas, para TVs mais simples */
+html.lite *,html.lite *::before,html.lite *::after{animation:none!important;transition:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html.lite #end .bd{filter:brightness(.4)!important}
+html.lite .fim,html.lite .endc .lead,html.lite .endc .stage,html.lite .nextup{opacity:1!important}
+/* telas de TV pequenas em pixels CSS (960x540 é o normal numa TV Full HD no Android; 1280x720 nas HD) */
+@media (max-height:760px){
+  html.tvapp #nav{height:56px;gap:10px;padding:0 3vw}
+  html.tvapp .logo{letter-spacing:1px;font-size:13px;gap:6px}
+  html.tvapp #tabs{gap:6px}html.tvapp #tabs a{font-size:13px;padding:3px 6px}
+  html.tvapp .hero{height:60vh;min-height:300px;padding-bottom:5vh}
+  html.tvapp .hero h1{font-size:34px;margin-bottom:6px}
+  html.tvapp .hero p{font-size:14px;-webkit-line-clamp:2}
+  html.tvapp .hero .btn{padding:8px 16px}
+}
