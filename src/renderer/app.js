@@ -559,6 +559,19 @@ async function openPlayer(it, web, s, e, noTrack) {
   $('#pbar').classList.add('show'); setTimeout(() => $('#pbar').classList.remove('show'), 4500);
   PLAYER.timer = setInterval(poll, 2500); autoSources(PLAYER, web);
 }
+const fonteErrada = (label, title, year) => {
+  const anos = String(label).replace(new RegExp(String(title).split(' | ').filter(Boolean).map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[ ._]')).join('|') || '$^', 'gi'), ' ').match(/\b(19|20)\d\d\b/g);
+  if (year && anos && !anos.some(a => Math.abs(a - year) <= 1)) return true;
+  const extra = /\b(trailer|featurette|behind.the.scenes|making.of|extras?|bastidores|interview|sample)\b/i;
+  return extra.test(label) && !extra.test(title);
+};
+// ano e duração oficiais (TMDB) para recusar arquivo que não é o filme
+async function fichaDoFilme(it) {
+  if (it.type !== 'movie' || it.src) return {};
+  const d = await API.tmdb(`/movie/${it.id}`, {}).catch(() => null);
+  const seg = (d?.runtime || 0) * 60;
+  return { year: Number(String(d?.release_date || '').slice(0, 4)) || 0, titles: [d?.title, d?.original_title], min: Math.floor(seg * 0.8), max: Math.ceil(seg * 1.4) };
+}
 async function autoSources(P, web) {
   if (ROOM || P.noTrack || !API.sources) return;
   const hit = web.match(/\/detail\/(movie|series)\/[^/]+\/(tt[\d:]+)$/); if (!hit) return;
@@ -574,6 +587,8 @@ async function autoSources(P, web) {
     P.subs = [addons, hit[1], hit[2]];
     toast('Procurando fontes…');
     P.list = await API.sources(addons, hit[1], hit[2], localStorage.getItem('cs:bestAddon') || '');
+    P.ficha = await fichaDoFilme(P.item);
+    P.list = P.list.filter(x => !fonteErrada(x.label, (P.ficha.titles || [P.item.title]).join(' | '), P.ficha.year) );
     P.all = [...P.list];
     await nextSource(P);
   } finally { P.auto = false; }
@@ -586,7 +601,7 @@ async function nextSource(P, at) {
   while (PLAYER === P && P.list?.length) {
     const src = P.list.shift(); P.cur = src;
     toast(`Testando fonte (${P.list.length} na reserva)…`);
-    const r = await API.mpvOpen(src.url, start, { auto: true, headers: src.headers });
+    const r = await API.mpvOpen(src.url, start, { auto: true, headers: src.headers, min: P.ficha?.min, max: P.ficha?.max, title: mpvTitle(P) });
     if (PLAYER !== P) return API.mpvClose();
     if (r.ok) { addSubs(P); P.mpv = true; P.auto = false; localStorage.setItem('cs:bestAddon', src.addon); return; }
     if (r.why === 'cancel' || r.why === 'install') break;
@@ -610,7 +625,7 @@ API.onMpvPick?.(async i => {
   P.auto = true;
   const at = (await API.mpvState())?.t || P.prog?.t || 0, old = P.cur;
   toast('Trocando a qualidade…');
-  const go1 = s => API.mpvOpen(s.url, at, { auto: true, headers: s.headers, title: mpvTitle(P) });
+  const go1 = s => API.mpvOpen(s.url, at, { auto: true, headers: s.headers, min: P.ficha?.min, max: P.ficha?.max, title: mpvTitle(P) });
   let r = await go1(src), used = src;
   if (PLAYER === P && !r.ok && old) { toast('Essa fonte não abriu. Voltando pra anterior…'); r = await go1(old); used = old; }
   if (PLAYER !== P) return API.mpvClose();

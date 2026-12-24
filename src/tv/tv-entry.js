@@ -233,14 +233,15 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   say('Procurando fontes…');
   const type = it.type === 'tv' ? 'series' : 'movie', id = it.type === 'tv' ? `${r.imdb}:${s}:${e}` : r.imdb;
   const [streams, subs] = await Promise.all([ask(bases, 'stream', type, id), ask(bases, 'subtitles', type, id)]);
-  const label = x => `${x.name || ''} ${x.title || x.description || ''}`;
-  const sources = streams.sort((a, b) => rank(label(a)) - rank(label(b))).slice(0, 15).map(x => ({
+  const label = x => `${x.name || ''} ${x.title || x.description || ''} ${x.behaviorHints?.filename || ''}`;
+  const ficha = await fichaDoFilme(it), titulos = (ficha.titles || [it.title]).join(' | ');
+  const sources = streams.filter(x => !fonteErrada(label(x), titulos, ficha.year)).sort((a, b) => rank(label(a)) - rank(label(b))).slice(0, 15).map(x => ({
     url: x.url, headers: x.behaviorHints?.proxyHeaders?.request || {},
     name: [(label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.addon].filter(Boolean).join(' · ') }));
   if (!sources.length) return say('Nenhuma fonte com link direto para este título.');
   const pr = ST.progress[it.key];
   const start = pr && pr.d && pr.t / pr.d < 0.95 && (it.type !== 'tv' || (pr.s === s && pr.e === e)) ? pr.t : 0;
-  const res = await CsPlayer.play({ sources, start, subs: [...subs.filter(x => /^(pob|por|pt)/i.test(x.lang)).slice(0, 6), ...subs.filter(x => /^en/i.test(x.lang)).slice(0, 2)].map(x => ({ url: x.url, lang: x.lang })) });
+  const res = await CsPlayer.play({ sources, start, min: ficha.min || 0, max: ficha.max || 0, subs: [...subs.filter(x => /^(pob|por|pt)/i.test(x.lang)).slice(0, 6), ...subs.filter(x => /^en/i.test(x.lang)).slice(0, 2)].map(x => ({ url: x.url, lang: x.lang })) });
   if (res.failed) return say('Nenhuma fonte abriu.');
   if (res.d > 0) {
     remember(it);

@@ -70,19 +70,6 @@ public class PlayerActivity extends AppCompatActivity {
         open();
     }
 
-    // controle remoto: qualquer seta/OK mostra os botões; depois as setas andam entre eles
-    @Override
-    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
-        int k = e.getKeyCode();
-        if (view == null || k == android.view.KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e);
-        boolean pad = k >= android.view.KeyEvent.KEYCODE_DPAD_UP && k <= android.view.KeyEvent.KEYCODE_DPAD_CENTER;
-        if (pad && !view.isControllerFullyVisible()) {
-            if (e.getAction() == android.view.KeyEvent.ACTION_DOWN) view.showController();
-            return true;
-        }
-        return super.dispatchKeyEvent(e) || view.dispatchMediaKeyEvent(e);
-    }
-
     private void open() {
         release();
         JSONObject s = sources.optJSONObject(index);
@@ -108,7 +95,11 @@ public class PlayerActivity extends AppCompatActivity {
             @Override public void onVideoSizeChanged(VideoSize v) { size = v; view.post(() -> applyShape()); }
             @Override public void onPlayerError(PlaybackException e) { next(); }
             @Override public void onPlaybackStateChanged(int state) {
-                if (state == Player.STATE_READY) { handler.removeCallbacks(timeout); tried = 0; }
+                if (state == Player.STATE_READY) {
+                    long seg = player.getDuration() / 1000, min = data.optLong("min"), max = data.optLong("max");
+                    if (seg > 0 && (seg < min || (max > 0 && seg > max))) { handler.removeCallbacks(timeout); view.post(() -> next()); return; }   // não é o filme
+                    handler.removeCallbacks(timeout); tried = 0;
+                }
                 if (state == Player.STATE_ENDED) finish();
             }
         });
