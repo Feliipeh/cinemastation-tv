@@ -66,5 +66,8 @@ jobs:
         with:
           tag_name: tv-${{ github.run_number }}
           name: CinemaStation TV ${{ github.run_number }}
-          files: CinemaStation-TV.apk
+          files: |
+            CinemaStation-TV.apk
+            web.json
+            tv-version.json
           make_latest: true
