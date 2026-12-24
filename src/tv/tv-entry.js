@@ -1,7 +1,7 @@
 // CinemaStation TV: no Android TV não existe o "core.js" do Electron.
 // Este arquivo cria o mesmo objeto window.api usando só internet (TMDB, AniList, Jikan, Cinemeta)
 // e armazenamento local, para a interface do desktop rodar quase sem mudanças.
-import { Capacitor, WebView } from '@capacitor/core';
+import { Capacitor, WebView, registerPlugin } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { App } from '@capacitor/app';
 import { AppLauncher } from '@capacitor/app-launcher';
@@ -16,7 +16,7 @@ const doc = document.documentElement;
 doc.classList.add('tvapp');
 // no celular (menor lado da tela pequeno) usa uma largura menor e desliga o modo TV; o mesmo APK serve para os dois
 const PHONE = Math.min(screen.width, screen.height) < 500;
-if (PHONE) { doc.classList.add('phone'); document.querySelector('meta[name=viewport]')?.setAttribute('content', 'width=820'); }
+if (PHONE) { doc.classList.add('phone'); document.querySelector('meta[name=viewport]')?.setAttribute('content', 'width=device-width, initial-scale=1'); }
 if (LS.getItem('cs:lite') !== '0') doc.classList.add('lite');   // modo leve ligado por padrão: TVs simples agradecem
 
 // ---------------- configuração (a chave do TMDB pode vir embutida no build) ----------------
@@ -189,11 +189,58 @@ window.api = {
 // ---------------- "Assistir": por enquanto abre o app do Stremio da própria TV ----------------
 // (o player integrado vem numa próxima etapa; aqui já testamos se o link abre direto no título)
 const stremioLink = (imdb, type, s, e) => type === 'tv' ? `stremio:///detail/series/${imdb}/${imdb}:${s}:${e}` : `stremio:///detail/movie/${imdb}/${imdb}`;
+const CsPlayer = registerPlugin('CsPlayer');
+const stremio = async (path, body) => (await (await fetch('https://api.strem.io/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()).result;
+// login do Stremio: a senha não é guardada, só a chave de sessão
+const login = () => new Promise(done => {
+  const box = document.createElement('div'); box.className = 'ask';
+  box.style.cssText = 'position:fixed;inset:0;z-index:999;background:#000e;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center';
+  box.innerHTML = '<b>Entre na sua conta do Stremio</b><input type="email" placeholder="E-mail"><input type="password" placeholder="Senha"><button class="btn red">Entrar</button><button class="btn ghost">Cancelar</button>';
+  const [mail, pass] = box.querySelectorAll('input'), [ok, no] = box.querySelectorAll('button');
+  no.onclick = () => { box.remove(); done(''); };
+  ok.onclick = async () => {
+    const r = await stremio('login', { type: 'Login', email: mail.value.trim(), password: pass.value, facebook: false }).catch(() => null);
+    if (!r?.authKey) return say('Não consegui entrar. Confira e-mail e senha.');
+    LS.setItem('cs:auth', r.authKey); box.remove(); done(r.authKey);
+  };
+  document.body.append(box); mail.focus();
+});
+async function addonsList() {
+  const authKey = LS.getItem('cs:auth') || await login(); if (!authKey) return null;
+  const r = await stremio('addonCollectionGet', { type: 'AddonCollectionGet', authKey, update: true });
+  if (!r) { LS.removeItem('cs:auth'); return addonsList(); }
+  return r.addons.map(a => a.transportUrl).filter(u => /^https:\/\/.+\/manifest\.json$/i.test(u));
+}
+const ask = async (bases, kind, type, id) => (await Promise.all(bases.map(async u => {
+  try {
+    const c = new AbortController(); setTimeout(() => c.abort(), 10000);
+    const r = await (await fetch(`${u.replace(/\/manifest\.json$/i, '')}/${kind}/${type}/${encodeURIComponent(id)}.json`, { signal: c.signal })).json();
+    return (r[kind === 'stream' ? 'streams' : 'subtitles'] || []).map(x => ({ ...x, addon: new URL(u).hostname.split('.')[0] }));
+  } catch { return []; }
+}))).flat().filter(x => /^https?:\/\//i.test(x.url || ''));
+const rank = l => (/1080/.test(l) ? 0 : /720/.test(l) ? 1 : /2160|4k/i.test(l) ? 3 : 2);
 window.TV_PLAY = async (it, s = 1, e = 1) => {
   const r = await window.api.stream({ type: it.type, tmdbId: it.id });
   if (!r.imdb) return say('Não achei o código IMDb deste título.');
-  say('Abrindo no Stremio da TV…');
-  if (!(await openUrl(stremioLink(r.imdb, it.type, s, e)))) say('Não consegui abrir o Stremio. Ele está instalado nesta TV?');
+  const bases = await addonsList(); if (!bases) return;
+  say('Procurando fontes…');
+  const type = it.type === 'tv' ? 'series' : 'movie', id = it.type === 'tv' ? `${r.imdb}:${s}:${e}` : r.imdb;
+  const [streams, subs] = await Promise.all([ask(bases, 'stream', type, id), ask(bases, 'subtitles', type, id)]);
+  const label = x => `${x.name || ''} ${x.title || x.description || ''}`;
+  const sources = streams.sort((a, b) => rank(label(a)) - rank(label(b))).slice(0, 15).map(x => ({
+    url: x.url, headers: x.behaviorHints?.proxyHeaders?.request || {},
+    name: [(label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.addon].filter(Boolean).join(' · ') }));
+  if (!sources.length) return say('Nenhuma fonte com link direto para este título.');
+  const pr = ST.progress[it.key];
+  const start = pr && pr.d && pr.t / pr.d < 0.95 && (it.type !== 'tv' || (pr.s === s && pr.e === e)) ? pr.t : 0;
+  const res = await CsPlayer.play({ sources, start, subs: [...subs.filter(x => /^(pob|por|pt)/i.test(x.lang)).slice(0, 6), ...subs.filter(x => /^en/i.test(x.lang)).slice(0, 2)].map(x => ({ url: x.url, lang: x.lang })) });
+  if (res.failed) return say('Nenhuma fonte abriu.');
+  if (res.d > 0) {
+    remember(it);
+    if (res.t / res.d >= 0.9 && it.type !== 'tv') { delete ST.progress[it.key]; if (!ST.seen[it.key]) toggleSeen(it); }
+    else ST.progress[it.key] = { t: res.t, d: res.d, s, e };
+    save();
+  }
 };
 
 // ---------------- botão Voltar do controle ----------------

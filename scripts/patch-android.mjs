@@ -31,6 +31,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(PlayerPlugin.class);
         super.onCreate(savedInstanceState);
         android.webkit.WebSettings s = getBridge().getWebView().getSettings();
         s.setUseWideViewPort(true);
@@ -44,3 +45,17 @@ const gradle = path.join(root, 'android/app/build.gradle');
 let g = fs.readFileSync(gradle, 'utf8');
 if (!/versionCode \d+/.test(g)) throw new Error('versionCode não encontrado no build.gradle');
 fs.writeFileSync(gradle, g.replace(/versionCode \d+/, 'versionCode ' + (process.env.GITHUB_RUN_NUMBER || 1)));
+
+// player próprio (Media3/ExoPlayer)
+for (const f of ['PlayerPlugin.java', 'PlayerActivity.java']) fs.copyFileSync(path.join(root, 'src/tv/native', f), path.join(path.dirname(act), f));
+fs.appendFileSync(gradle, `
+dependencies {
+    implementation 'androidx.media3:media3-exoplayer:1.4.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.4.1'
+    implementation 'androidx.media3:media3-ui:1.4.1'
+}
+`);
+let m2 = fs.readFileSync(man, 'utf8');
+m2 = m2.replace('</application>', '    <activity android:name=".PlayerActivity" android:theme="@style/Theme.AppCompat.NoActionBar" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden" />\n    </application>');
+if (!m2.includes('usesCleartextTraffic')) m2 = m2.replace('<application', '<application android:usesCleartextTraffic="true"');
+fs.writeFileSync(man, m2);

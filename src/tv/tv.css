@@ -25,3 +25,14 @@ html.lite .fim,html.lite .endc .lead,html.lite .endc .stage,html.lite .nextup{op
 html.phone nav, html.phone header{overflow-x:auto;white-space:nowrap}
 html.phone .card:hover{transform:none;box-shadow:none}
 html.phone .card .cover{display:none}
+
+html.phone header{flex-wrap:wrap;height:auto;gap:8px;padding:8px 10px}
+html.phone #tabs{order:5;width:100%;display:flex;gap:16px;overflow-x:auto}
+html.phone #searchbox input{max-width:130px}
+html.phone .hero{height:60vh;min-height:380px;padding:0 16px 24px}
+html.phone .hero h1{font-size:30px}html.phone .hero p{font-size:14px}
+html.phone .row h2{margin-left:12px}
+html.phone .card{flex-basis:112px}
+html.phone .grid{grid-template-columns:repeat(3,1fr);gap:10px;padding:0 10px}
+html.phone .grid .card{width:100%}
+html.phone .mbox{width:100vw;border-radius:0}
