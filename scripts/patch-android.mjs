@@ -60,3 +60,12 @@ m2 = m2.replace('</application>', '    <activity android:name=".PlayerActivity" 
 if (!m2.includes('usesCleartextTraffic')) m2 = m2.replace('<application', '<application android:usesCleartextTraffic="true"');
 if (!m2.includes('REQUEST_INSTALL_PACKAGES')) m2 = m2.replace('<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application');
 fs.writeFileSync(man, m2);
+
+// assina sempre com a MESMA chave do repositório (senão a atualização não instala por cima)
+if (!fs.existsSync(path.join(root, 'assets/debug.keystore'))) throw new Error('assets/debug.keystore não encontrado');
+fs.appendFileSync(gradle, `
+android.signingConfigs.debug.storeFile = file('../../assets/debug.keystore')
+android.signingConfigs.debug.storePassword = 'android'
+android.signingConfigs.debug.keyAlias = 'androiddebugkey'
+android.signingConfigs.debug.keyPassword = 'android'
+`);
