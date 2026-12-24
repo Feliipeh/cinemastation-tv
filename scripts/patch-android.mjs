@@ -20,3 +20,27 @@ fs.writeFileSync(man, x);
 const dr = path.join(root, 'android/app/src/main/res/drawable'); fs.mkdirSync(dr, { recursive: true });
 fs.copyFileSync(path.join(root, 'assets/banner.png'), path.join(dr, 'banner.png'));
 console.log('AndroidManifest ajustado para Android TV / Google TV');
+
+// tela "larga" (1600 px), para os itens não ficarem gigantes na TV
+const act = path.join(root, 'android/app/src/main/java/com/cinemastation/tv/MainActivity.java');
+fs.writeFileSync(act, `package com.cinemastation.tv;
+
+import android.os.Bundle;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        android.webkit.WebSettings s = getBridge().getWebView().getSettings();
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
+        s.setTextZoom(100);
+    }
+}
+`);
+// cada APK tem um número maior: ao instalar um APK novo, ele usa os próprios arquivos
+const gradle = path.join(root, 'android/app/build.gradle');
+let g = fs.readFileSync(gradle, 'utf8');
+if (!/versionCode \d+/.test(g)) throw new Error('versionCode não encontrado no build.gradle');
+fs.writeFileSync(gradle, g.replace(/versionCode \d+/, 'versionCode ' + (process.env.GITHUB_RUN_NUMBER || 1)));

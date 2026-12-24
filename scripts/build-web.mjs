@@ -33,7 +33,7 @@ await build({
 
 // 4) página
 let html = fs.readFileSync(R('src/renderer/index.html'), 'utf8');
-html = must(html, '<meta charset="utf-8">', '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">');
+html = must(html, '<meta charset="utf-8">', '<meta charset="utf-8"><meta name="viewport" content="width=1600">');
 html = must(html, '<link rel="stylesheet" href="style.css">', '<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="tv.css">');
 html = must(html, '<script src="app.js"></script>', '<script src="tv.js"></script>\n<script src="app.js"></script>');
 fs.writeFileSync(path.join(out, 'index.html'), html);
@@ -42,3 +42,9 @@ fs.copyFileSync(R('src/renderer/icon.png'), path.join(out, 'icon.png'));
 // 5) config (a chave do TMDB vem do segredo TMDB_KEY do GitHub; sem ela o app pede a chave na primeira vez)
 fs.writeFileSync(path.join(out, 'config.json'), JSON.stringify({ tmdbKey: process.env.TMDB_KEY || '', build: version }));
 console.log(`www/ pronto — versão ${version}${process.env.TMDB_KEY ? ' (com chave do TMDB embutida)' : ' (sem chave embutida)'}`);
+
+// 6) pacote que a TV baixa sozinha (vai junto nas Releases)
+const files = {};
+for (const f of fs.readdirSync(out)) files[f] = fs.readFileSync(path.join(out, f)).toString(f.endsWith('.png') ? 'base64' : 'utf8');
+fs.writeFileSync(R('web.json'), JSON.stringify({ build: version, files }));
+fs.writeFileSync(R('tv-version.json'), JSON.stringify({ build: version }));
