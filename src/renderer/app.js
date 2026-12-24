@@ -1570,7 +1570,7 @@ function pageNight() {
 let TV = false, tvIdleT = 0;
 const TV_SEL = 'button:not([disabled]), a[data-page], input, select, textarea, .card, .pcard, .ep, .item, .stile, .lad, .opt, .ncard, .trophy.saga, .wcard';
 const tvVisible = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4 && getComputedStyle(e).visibility !== 'hidden'; };
-function tvRoot() { for (const q of ['.ask', '#modal', '#end', '#player', '#onboard', '#profiles', '#setup']) { const e = document.querySelector(q); if (e && !e.classList.contains('hidden')) return e; } return document.body; }
+function tvRoot() { for (const q of ['#updbar', '.ask', '#modal', '#end', '#player', '#onboard', '#profiles', '#setup']) { const e = document.querySelector(q); if (e && !e.classList.contains('hidden')) return e; } return document.body; }
 const tvCands = () => [...tvRoot().querySelectorAll(TV_SEL)].filter(e => !e.closest('.cover') && !e.closest('.hidden') && tvVisible(e));
 function tvFocus(e) { e.setAttribute('tabindex', '-1'); e.focus({ preventScroll: true }); e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }); }
 function tvMove(dir) {
@@ -1585,6 +1585,7 @@ function tvMove(dir) {
   if (best) tvFocus(best);
 }
 function tvBack() {
+  const up = document.querySelector('#updbar'); if (up && !up.classList.contains('hidden')) return up.classList.add('hidden');
   const ask = document.querySelector('.ask'); if (ask) { ask.querySelector('.btn.ghost')?.click(); return; }
   if (!$('#modal').classList.contains('hidden')) return closeModal();
   if (!$('#end').classList.contains('hidden')) return $('#end').querySelector('.btn.ghost:last-child')?.click();

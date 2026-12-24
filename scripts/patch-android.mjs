@@ -37,6 +37,7 @@ public class MainActivity extends BridgeActivity {
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
         s.setTextZoom(100);
+        getBridge().getWebView().requestFocus();   // o controle remoto fala direto com a tela
     }
 }
 `);

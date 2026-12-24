@@ -15,7 +15,7 @@ const say = t => { try { toast(t); } catch { console.log(t); } };   // toast() v
 const doc = document.documentElement;
 doc.classList.add('tvapp');
 // no celular (menor lado da tela pequeno) usa uma largura menor e desliga o modo TV; o mesmo APK serve para os dois
-const PHONE = Math.min(screen.width, screen.height) < 500;
+const PHONE = navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < 500;
 if (PHONE) { doc.classList.add('phone'); document.querySelector('meta[name=viewport]')?.setAttribute('content', 'width=device-width, initial-scale=1'); }
 if (LS.getItem('cs:lite') !== '0') doc.classList.add('lite');   // modo leve ligado por padrão: TVs simples agradecem
 
@@ -180,7 +180,10 @@ window.api = {
   deleteProfile: async id => { const d = readP(); d.profiles = d.profiles.filter(x => x.id !== id); if (d.last === id) d.last = null; wj(PK, d); try { LS.removeItem('cs:state:' + id); } catch {} return true; },
   appArgs: async () => ({ tv: !PHONE }),
   setFullscreen: async () => true, fullscreen: async () => true,
-  onPlayerBack: () => {}, onUpdateReady: () => { setTimeout(autoUpdate, 4000); },
+  onPlayerBack: () => {}, onUpdateReady: () => {
+    if (LS.getItem('cs:webTried') === BUILD) WebView.persistServerBasePath();   // abriu bem: mantém esta versão
+    setTimeout(autoUpdate, 4000);
+  },
   // só existem no desktop:
   configInfo: async () => ({ hasUserKey: !!LS.getItem('tmdbKey'), hasBundledKey: !!(await cfg()).tmdbKey, hasKey: !!(await tmdbKey()) }),
   exportConfig: async () => ({ error: 'Só no computador.' }),

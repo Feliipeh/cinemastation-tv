@@ -70,6 +70,19 @@ public class PlayerActivity extends AppCompatActivity {
         open();
     }
 
+    // controle remoto: qualquer seta/OK mostra os botões; depois as setas andam entre eles
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        int k = e.getKeyCode();
+        if (view == null || k == android.view.KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e);
+        boolean pad = k >= android.view.KeyEvent.KEYCODE_DPAD_UP && k <= android.view.KeyEvent.KEYCODE_DPAD_CENTER;
+        if (pad && !view.isControllerFullyVisible()) {
+            if (e.getAction() == android.view.KeyEvent.ACTION_DOWN) view.showController();
+            return true;
+        }
+        return super.dispatchKeyEvent(e) || view.dispatchMediaKeyEvent(e);
+    }
+
     private void open() {
         release();
         JSONObject s = sources.optJSONObject(index);
