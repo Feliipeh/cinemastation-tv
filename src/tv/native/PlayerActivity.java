@@ -24,6 +24,20 @@ public class PlayerActivity extends AppCompatActivity {
     private int index = 0, tried = 0;
     private long position = 0, duration = 0;
     private final Handler handler = new Handler();
+    private Button shape;
+    private int mode = 0;
+    private VideoSize size = VideoSize.UNKNOWN;
+
+    // proporção calculada pelo tamanho real do vídeo; os outros modos forçam um formato
+    private void applyShape() {
+        androidx.media3.ui.AspectRatioFrameLayout frame = view.findViewById(androidx.media3.ui.R.id.exo_content_frame);
+        float real = size.height > 0 ? size.width * size.pixelWidthHeightRatio / size.height : 0;
+        view.setResizeMode(mode == 3 ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        float ratio = mode == 1 ? 16f / 9 : mode == 2 ? 2.39f : real;
+        if (frame != null && ratio > 0) frame.setAspectRatio(ratio);
+        String name = new String[] { "original", "16:9", "cinema 21:9", "preencher" }[mode];
+        shape.setText("Imagem: " + name + (size.height > 0 ? " (" + size.width + "x" + size.height + ")" : ""));
+    }
     private final Runnable timeout = () -> next();
 
     @Override
@@ -45,13 +59,9 @@ public class PlayerActivity extends AppCompatActivity {
         quality.setText("Qualidade");
         quality.setOnClickListener(v -> choose());
         view.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);   // proporção original
-        Button shape = new Button(this);
-        shape.setText("Imagem: original");
-        shape.setOnClickListener(v -> {
-            boolean fit = view.getResizeMode() == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT;
-            view.setResizeMode(fit ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
-            shape.setText(fit ? "Imagem: preencher" : "Imagem: original");
-        });
+        shape = new Button(this);
+        shape.setOnClickListener(v -> { mode = (mode + 1) % 4; applyShape(); });
+        applyShape();
         view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> { quality.setVisibility(v); shape.setVisibility(v); });
         root.addView(view);
         root.addView(shape, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
@@ -82,6 +92,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         view.setPlayer(player);
         player.addListener(new Player.Listener() {
+            @Override public void onVideoSizeChanged(VideoSize v) { size = v; view.post(() -> applyShape()); }
             @Override public void onPlayerError(PlaybackException e) { next(); }
             @Override public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) { handler.removeCallbacks(timeout); tried = 0; }
