@@ -112,7 +112,11 @@ async function autoUpdate() {
   if (updating || !Capacitor.isNativePlatform()) return false; updating = true;
   try {
     const r = await fetch(REL + 'tv-version.json?t=' + Date.now()); if (!r.ok) return false;
-    const v = await r.json(); if (!(num(v.build) > num(BUILD)) || LS.getItem('cs:webTried') === v.build) return false;
+    const v = await r.json(); if (!(num(v.build) > num(BUILD))) return false;
+    // mudou a parte Android: baixa o APK e abre o instalador (só falta confirmar)
+    const mine = (await CsPlayer.shell().catch(() => ({ v: 1 }))).v;
+    if (v.shell > mine) { say('Baixando atualização… depois é só confirmar em Instalar.'); await CsPlayer.install({ url: REL + 'CinemaStation-TV.apk' }); return true; }
+    if (LS.getItem('cs:webTried') === v.build) return false;
     say('Atualizando o CinemaStation…');
     const web = await (await fetch(REL + 'web.json?t=' + Date.now())).json(), dir = 'web-' + num(v.build);
     if (web.build !== v.build) return false;

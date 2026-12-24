@@ -58,4 +58,5 @@ dependencies {
 let m2 = fs.readFileSync(man, 'utf8');
 m2 = m2.replace('</application>', '    <activity android:name=".PlayerActivity" android:theme="@style/Theme.AppCompat.NoActionBar" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden" />\n    </application>');
 if (!m2.includes('usesCleartextTraffic')) m2 = m2.replace('<application', '<application android:usesCleartextTraffic="true"');
+if (!m2.includes('REQUEST_INSTALL_PACKAGES')) m2 = m2.replace('<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application');
 fs.writeFileSync(man, m2);

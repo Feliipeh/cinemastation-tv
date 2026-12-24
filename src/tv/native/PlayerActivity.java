@@ -44,8 +44,17 @@ public class PlayerActivity extends AppCompatActivity {
         Button quality = new Button(this);
         quality.setText("Qualidade");
         quality.setOnClickListener(v -> choose());
-        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> quality.setVisibility(v));
+        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> { quality.setVisibility(v); shape.setVisibility(v); });
+        view.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);   // proporção original
+        Button shape = new Button(this);
+        shape.setText("Imagem: original");
+        shape.setOnClickListener(v -> {
+            boolean fit = view.getResizeMode() == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT;
+            view.setResizeMode(fit ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            shape.setText(fit ? "Imagem: preencher" : "Imagem: original");
+        });
         root.addView(view);
+        root.addView(shape, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
         root.addView(quality, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
         setContentView(root);
         open();

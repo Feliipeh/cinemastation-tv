@@ -7,6 +7,29 @@ import com.getcapacitor.annotation.*;
 
 @CapacitorPlugin(name = "CsPlayer")
 public class PlayerPlugin extends Plugin {
+    static final int SHELL = 3;   // aumente quando mudar código Java: o app baixa o APK novo sozinho
+
+    @PluginMethod
+    public void shell(PluginCall call) { JSObject o = new JSObject(); o.put("v", SHELL); call.resolve(o); }
+
+    @PluginMethod
+    public void install(PluginCall call) {
+        String url = call.getString("url", "");
+        new Thread(() -> {
+            try {
+                java.io.File f = new java.io.File(getContext().getCacheDir(), "update.apk");
+                try (java.io.InputStream in = new java.net.URL(url).openStream(); java.io.OutputStream out = new java.io.FileOutputStream(f)) {
+                    byte[] b = new byte[65536];
+                    for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+                }
+                android.net.Uri u = androidx.core.content.FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+                getContext().startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                call.resolve();
+            } catch (Exception e) { call.reject(e.getMessage()); }
+        }).start();
+    }
+
     @PluginMethod
     public void play(PluginCall call) {
         Intent i = new Intent(getContext(), PlayerActivity.class);

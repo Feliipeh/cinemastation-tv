@@ -47,4 +47,4 @@ console.log(`www/ pronto — versão ${version}${process.env.TMDB_KEY ? ' (com c
 const files = {};
 for (const f of fs.readdirSync(out)) files[f] = fs.readFileSync(path.join(out, f)).toString(f.endsWith('.png') ? 'base64' : 'utf8');
 fs.writeFileSync(R('web.json'), JSON.stringify({ build: version, files }));
-fs.writeFileSync(R('tv-version.json'), JSON.stringify({ build: version }));
+fs.writeFileSync(R('tv-version.json'), JSON.stringify({ build: version, shell: Number(fs.readFileSync(R('src/tv/native/PlayerPlugin.java'), 'utf8').match(/SHELL = (\d+)/)[1]) }));
