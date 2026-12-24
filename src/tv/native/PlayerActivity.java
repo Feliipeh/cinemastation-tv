@@ -62,10 +62,27 @@ public class PlayerActivity extends AppCompatActivity {
         shape = new Button(this);
         shape.setOnClickListener(v -> { mode = (mode + 1) % 4; applyShape(); });
         applyShape();
-        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> { quality.setVisibility(v); shape.setVisibility(v); });
+        android.widget.LinearLayout top = new android.widget.LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(24, 16, 24, 16);
+        Button back = new Button(this);
+        back.setText("\u2190");
+        back.setTextSize(26);
+        back.setOnClickListener(v -> finish());
+        android.widget.TextView name = new android.widget.TextView(this);
+        name.setText(data.optString("title"));
+        name.setTextColor(0xFFFFFFFF);
+        name.setTextSize(18);
+        top.addView(back);
+        top.addView(name, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(shape);
+        top.addView(quality);
+        for (Button x : new Button[] { back, shape, quality }) { x.setBackgroundResource(android.R.drawable.list_selector_background); x.setTextColor(0xFFFFFFFF); }
+        androidx.media3.ui.DefaultTimeBar bar = view.findViewById(androidx.media3.ui.R.id.exo_progress);
+        if (bar != null) { bar.setPlayedColor(0xFFE50914); bar.setScrubberColor(0xFFE50914); }
+        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> top.setVisibility(v));
         root.addView(view);
-        root.addView(shape, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
-        root.addView(quality, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
+        root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         setContentView(root);
         open();
     }

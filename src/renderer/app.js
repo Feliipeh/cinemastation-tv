@@ -570,7 +570,7 @@ async function fichaDoFilme(it) {
   if (it.type !== 'movie' || it.src) return {};
   const d = await API.tmdb(`/movie/${it.id}`, {}).catch(() => null);
   const seg = (d?.runtime || 0) * 60;
-  return { year: Number(String(d?.release_date || '').slice(0, 4)) || 0, titles: [d?.title, d?.original_title], min: Math.floor(seg * 0.8), max: Math.ceil(seg * 1.4) };
+  return { year: Number(String(d?.release_date || '').slice(0, 4)) || 0, titles: [d?.title, d?.original_title], min: Math.floor(seg * 0.9), max: seg ? Math.ceil(seg * 1.1) + 60 : 0 };
 }
 async function autoSources(P, web) {
   if (ROOM || P.noTrack || !API.sources) return;
@@ -1638,7 +1638,29 @@ addEventListener('mousemove', () => { document.documentElement.classList.remove(
 // ---------- perfis (contas locais) ----------
 let PROFILE = null;
 const EMOJIS = ['🎬', '🍿', '🦊', '🐼', '🦁', '🐙', '🦄', '🐸', '👾', '🤖', '👻', '🎭', '🚀', '🧙', '🦖', '🌟'];
-const avatarEl = (p, extra = '') => el('div', { class: 'avatar ' + extra, style: `background:linear-gradient(135deg,hsl(${hash(p.name + p.id) % 360},60%,38%),hsl(${(hash(p.name + p.id) + 50) % 360},65%,22%))` }, p.avatar, p.hasPin ? el('span', { class: 'lock' }, icon('lock')) : null);
+const fotoDe = id => localStorage.getItem('cs:foto:' + id);
+function pintaGear() {
+  const g = $('#gear'), f = fotoDe(PROFILE.id);
+  g.textContent = f ? '' : PROFILE.avatar; g.style.background = f ? `url(${f}) center/cover` : '';
+}
+function escolherFoto() {
+  const i = el('input', { type: 'file', accept: 'image/*' });
+  i.onchange = () => {
+    const img = new Image(), url = URL.createObjectURL(i.files[0]);
+    img.onload = () => {
+      const c = document.createElement('canvas'), m = Math.min(img.width, img.height); c.width = c.height = 256;
+      c.getContext('2d').drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, 256, 256);
+      localStorage.setItem('cs:foto:' + PROFILE.id, c.toDataURL('image/jpeg', 0.85)); URL.revokeObjectURL(url); pintaGear(); settingsModal(); toast('Foto atualizada');
+    };
+    img.onerror = () => toast('Não consegui abrir essa imagem'); img.src = url;
+  };
+  i.click();
+}
+async function proximoIcone() {
+  PROFILE = await API.updateProfile({ avatar: EMOJIS[(EMOJIS.indexOf(PROFILE.avatar) + 1) % EMOJIS.length] });
+  localStorage.removeItem('cs:foto:' + PROFILE.id); pintaGear(); settingsModal();
+}
+const avatarEl = (p, extra = '') => el('div', { class: 'avatar ' + extra, style: `background:linear-gradient(135deg,hsl(${hash(p.name + p.id) % 360},60%,38%),hsl(${(hash(p.name + p.id) + 50) % 360},65%,22%))` + (fotoDe(p.id) ? `;background:url(${fotoDe(p.id)}) center/cover` : '') }, fotoDe(p.id) ? null : p.avatar, p.hasPin ? el('span', { class: 'lock' }, icon('lock')) : null);
 const promptText = (msg, password) => new Promise(res => { const i = el('input', { type: password ? 'password' : 'text', maxlength: password ? 6 : 24, style: 'width:100%;margin-bottom:16px;text-align:center', placeholder: password ? 'PIN' : '' }); const d = el('div', { class: 'ask', style: 'z-index:120' }, el('div', { class: 'askbox' }, el('p', {}, msg), i, el('div', { class: 'btns' }, el('button', { class: 'btn red', onclick: () => { d.remove(); res(i.value); } }, 'OK'), el('button', { class: 'btn ghost', onclick: () => { d.remove(); res(null); } }, 'Cancelar')))); i.addEventListener('keydown', e => e.key === 'Enter' && (d.remove(), res(i.value))); document.body.append(d); i.focus(); });
 async function showProfiles() {
   const P = $('#profiles'); P.classList.remove('hidden'); P.innerHTML = ''; const r = await API.profiles();
@@ -1666,7 +1688,7 @@ async function enterProfile(p) {
   PROFILE = p; $('#profiles').classList.add('hidden'); main.innerHTML = '';
   const boot = await API.boot();
   ST = { ...blank(), ...(boot.state || {}) }; for (const k of Object.keys(blank())) if (ST[k] === undefined) ST[k] = blank()[k];
-  LBW = boot.watched; LBL = boot.watchlist; CAT = {}; $('#gear').textContent = p.avatar;
+  LBW = boot.watched; LBL = boot.watchlist; CAT = {}; pintaGear();
   if (!boot.hasKey) { $('#setup').classList.remove('hidden'); $('#keygo').onclick = async () => { const ok = await API.setKey($('#keyin').value); if (ok) { $('#setup').classList.add('hidden'); start(); } else toast('Chave inválida'); }; } else start();
 }
 
@@ -1710,7 +1732,8 @@ async function settingsModal() {
     el('div', { style: 'display:flex;gap:16px;align-items:center' }, avatarEl(PROFILE, ''), el('div', {}, el('h2', { style: 'margin:0' }, PROFILE.name), note(`${Object.keys(ST.seen).length} filmes no histórico`))),
     el('div', { class: 'crow', style: 'flex-wrap:wrap' }, el('button', { onclick: () => location.reload() }, 'Trocar de perfil'), el('button', { onclick: async () => { const n = await promptText('Novo nome do perfil'); if (n && n.trim()) { PROFILE = await API.updateProfile({ name: n }); toast('Nome alterado'); settingsModal(); } } }, 'Renomear'),
       el('button', { onclick: async () => { const x = await promptText('Novo PIN (4 a 6 números). Deixe em branco para remover.', true); if (x === null) return; if (x && !/^\d{4,6}$/.test(x)) return toast('PIN inválido'); PROFILE = await API.updateProfile({ pin: x || null }); toast(x ? 'PIN definido' : 'PIN removido'); } }, 'PIN'),
-      el('button', { onclick: async () => { const f = await API.exportProfile(); if (f) toast('Perfil salvo em ' + f); } }, 'Exportar perfil')),
+      el('button', { onclick: async () => { const f = await API.exportProfile(); if (f) toast('Perfil salvo em ' + f); } }, 'Exportar perfil'),
+      el('button', { onclick: escolherFoto }, 'Escolher foto'), el('button', { onclick: proximoIcone }, 'Trocar ícone')),
     h('Letterboxd (opcional)'), note(`Quem usa Letterboxd pode importar o histórico: Letterboxd → Settings → Import & Export → Export your data. ${LBW.length || LBL.length ? `Importado: ${LBW.length} assistidos, ${LBL.length} na watchlist.` : ''}`),
     el('div', { class: 'crow' }, el('button', { onclick: async () => { const r = await API.importCsv(); if (!r) return; const b = await API.boot(); LBW = b.watched; LBL = b.watchlist; toast(`Importado: ${r.watched} assistidos, ${r.watchlist} na watchlist`); closeModal(); importLB(); } }, 'Importar arquivos CSV…')),
     adv, ver)));
