@@ -328,3 +328,18 @@ function diagModal() {
   const gear = document.getElementById('gear');
   if (gear) { const b = document.createElement('button'); b.id = 'diagbtn'; b.title = 'Diagnóstico da TV'; b.textContent = 'ℹ️'; b.onclick = diagModal; gear.parentNode.insertBefore(b, gear); }
 }
+
+// ---------------- a tela acompanha o foco do controle ----------------
+// rola na mão cada área rolável em volta do item (o scrollIntoView falhava na TV)
+addEventListener('DOMContentLoaded', () => {
+  window.tvFocus = e => {
+    e.setAttribute('tabindex', '-1'); e.focus({ preventScroll: true });
+    for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
+      const st = getComputedStyle(p), r = e.getBoundingClientRect(), b = p.getBoundingClientRect();
+      if (/auto|scroll/.test(st.overflowY) && p.scrollHeight > p.clientHeight)
+        p.scrollTop += r.top + r.height / 2 - (Math.max(b.top, 0) + Math.min(b.bottom, innerHeight)) / 2;
+      if (/auto|scroll/.test(st.overflowX) && p.scrollWidth > p.clientWidth)
+        p.scrollLeft += r.left + r.width / 2 - (Math.max(b.left, 0) + Math.min(b.right, innerWidth)) / 2;
+    }
+  };
+});
