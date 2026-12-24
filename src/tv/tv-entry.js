@@ -14,6 +14,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const say = t => { try { toast(t); } catch { console.log(t); } };   // toast() vem do app.js
 const doc = document.documentElement;
 doc.classList.add('tvapp');
+// no celular (menor lado da tela pequeno) usa uma largura menor e desliga o modo TV; o mesmo APK serve para os dois
+const PHONE = Math.min(screen.width, screen.height) < 500;
+if (PHONE) { doc.classList.add('phone'); document.querySelector('meta[name=viewport]')?.setAttribute('content', 'width=820'); }
 if (LS.getItem('cs:lite') !== '0') doc.classList.add('lite');   // modo leve ligado por padrão: TVs simples agradecem
 
 // ---------------- configuração (a chave do TMDB pode vir embutida no build) ----------------
@@ -171,7 +174,7 @@ window.api = {
   },
   updateProfile: async ({ name, avatar, pin }) => { const d = readP(), p = d.profiles.find(x => x.id === CUR); if (!p) return null; if (name) p.name = name.trim().slice(0, 24); if (avatar) p.avatar = avatar; if (pin === null) { delete p.pinHash; delete p.salt; } else if (pin) await mkPin(p, pin); wj(PK, d); return pub(p); },
   deleteProfile: async id => { const d = readP(); d.profiles = d.profiles.filter(x => x.id !== id); if (d.last === id) d.last = null; wj(PK, d); try { LS.removeItem('cs:state:' + id); } catch {} return true; },
-  appArgs: async () => ({ tv: true }),
+  appArgs: async () => ({ tv: !PHONE }),
   setFullscreen: async () => true, fullscreen: async () => true,
   onPlayerBack: () => {}, onUpdateReady: () => { setTimeout(autoUpdate, 4000); },
   // só existem no desktop:

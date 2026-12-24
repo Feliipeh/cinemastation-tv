@@ -20,3 +20,8 @@ html.lite .fim,html.lite .endc .lead,html.lite .endc .stage,html.lite .nextup{op
   html.tvapp .hero p{font-size:14px;-webkit-line-clamp:2}
   html.tvapp .hero .btn{padding:8px 16px}
 }
+
+/* celular: sem zoom ao passar o dedo, menu rolando de lado */
+html.phone nav, html.phone header{overflow-x:auto;white-space:nowrap}
+html.phone .card:hover{transform:none;box-shadow:none}
+html.phone .card .cover{display:none}
