@@ -19,6 +19,7 @@ import java.util.*;
 public class PlayerActivity extends AppCompatActivity {
     private ExoPlayer player;
     private PlayerView view;
+    private int goTo = -1;
     private JSONObject data;
     private JSONArray sources;
     private int index = 0, tried = 0;
@@ -75,11 +76,32 @@ public class PlayerActivity extends AppCompatActivity {
         name.setTextSize(18);
         top.addView(back);
         top.addView(name, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+        final org.json.JSONArray eps = data.optJSONArray("eps");
+        final int ep = data.optInt("ep", -1);
+        if (eps != null && eps.length() > 0) {
+            Button list = new Button(this);
+            list.setText("Episódios");
+            list.setOnClickListener(v -> {
+                String[] names = new String[eps.length()];
+                for (int i = 0; i < names.length; i++) names[i] = eps.optString(i);
+                new android.app.AlertDialog.Builder(this).setTitle("Episódios")
+                    .setSingleChoiceItems(names, ep, (dlg, i) -> { dlg.dismiss(); if (i != ep) { goTo = i; finish(); } }).show();
+            });
+            Button nextEp = new Button(this);
+            nextEp.setText("Próximo ▸");
+            nextEp.setOnClickListener(v -> { goTo = ep + 1; finish(); });
+            for (Button x : new Button[] { list, nextEp }) {
+                x.setBackgroundResource(android.R.drawable.list_selector_background);
+                x.setTextColor(0xFFFFFFFF);
+            }
+            top.addView(list);
+            if (ep >= 0 && ep + 1 < eps.length()) top.addView(nextEp);
+        }
         top.addView(shape);
         top.addView(quality);
         for (Button x : new Button[] { back, shape, quality }) { x.setBackgroundResource(android.R.drawable.list_selector_background); x.setTextColor(0xFFFFFFFF); }
         androidx.media3.ui.DefaultTimeBar bar = view.findViewById(androidx.media3.ui.R.id.exo_progress);
-        if (bar != null) { bar.setPlayedColor(0xFFE50914); bar.setScrubberColor(0xFFE50914); }
+        if (bar != null) { bar.setPlayedColor(0xFFFFFFFF); bar.setScrubberColor(0xFFFFFFFF); }
         view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> top.setVisibility(v));
         root.addView(view);
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
@@ -157,7 +179,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     public void finish() {
         release();
-        setResult(RESULT_OK, new Intent().putExtra("t", position).putExtra("d", duration));
+        setResult(RESULT_OK, new Intent().putExtra("t", position).putExtra("d", duration).putExtra("goto", goTo));
         super.finish();
     }
 

@@ -538,6 +538,13 @@ async function coverEditor(it, box) {
 let PLAYER = null, NO_STREMIO = false;
 let wv = null;
 const mkWebview = src => { $('#wv')?.remove(); const w = document.createElement('webview'); w.id = 'wv'; w.setAttribute('partition', PROFILE?.legacy ? 'persist:stremio' : 'persist:stremio-' + (PROFILE?.id || 'x')); w.setAttribute('allowpopups', ''); $('#player').append(w); w.src = src; return w; };
+async function listaEps(it, s) {
+  await tvInfo(it);
+  const all = (ST.tvinfo[it.key]?.seasons || []).flatMap(([sn, n]) => Array.from({ length: n }, (_, i) => [sn, i + 1]));
+  const r = await T(`/tv/${it.id}/season/${s}`).catch(() => ({})), nome = {};
+  (r.episodes || []).forEach(x => { nome[x.episode_number] = x.name; });
+  return { all, labels: all.map(([sn, n]) => `T${sn} E${n}` + (sn === s && nome[n] ? ` · ${nome[n].slice(0, 28)}` : '')) };
+}
 async function play(it, s = 1, e = 1) {
   if (ROOM && !ROOM.applying) return roomPlay(it, s, e);   // dentro de uma sala, escolher um título abre para todos
   toast('Abrindo no Stremio...');
