@@ -253,12 +253,16 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
 
 // ---------------- botão Voltar do controle ----------------
 const shown = q => { const e = document.querySelector(q); return !!e && !e.classList.contains('hidden'); };
+let saiu = 0;
 App.addListener('backButton', () => {
-  if (['#onboard', '#profiles', '#setup'].some(shown)) return App.exitApp();
-  const layer = !!document.querySelector('.ask') || ['#modal', '#end', '#player'].some(shown) || (typeof PAGE !== 'undefined' && PAGE !== 'home');
-  if (!layer) return App.exitApp();
-  document.activeElement?.blur?.();
-  tvBack();   // direto: a tecla Esc só era ouvida no Modo TV (por isso não voltava no celular)
+  if (shown('#profiles') && !document.querySelector('.ask')) {
+    const voltar = [...document.querySelectorAll('#profiles .btn.ghost')].find(x => x.textContent === 'Voltar');
+    if (voltar) return voltar.click();
+  }
+  const layer = !!document.querySelector('.ask') || ['#updbar', '#modal', '#end', '#player'].some(shown) || (!['#onboard', '#profiles', '#setup'].some(shown) && typeof PAGE !== 'undefined' && PAGE !== 'home');
+  if (layer) { document.activeElement?.blur?.(); return tvBack(); }
+  if (Date.now() - saiu < 2500) return App.exitApp();   // sair só apertando duas vezes
+  saiu = Date.now(); toast('Aperte Voltar de novo para sair');
 });
 
 // ---------------- Pedir à IA (Gemini, chave salva só neste aparelho) ----------------
@@ -342,4 +346,62 @@ addEventListener('DOMContentLoaded', () => {
         p.scrollLeft += r.left + r.width / 2 - (Math.max(b.left, 0) + Math.min(b.right, innerWidth)) / 2;
     }
   };
+});
+
+// ---------------- controle remoto ----------------
+addEventListener('keydown', e => {
+  if (!TV || e.key !== 'Enter') return;
+  const a = document.activeElement, stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+  if (e.repeat) return stop();                                   // segurar o OK não clica várias vezes
+  if (a?.tagName === 'SELECT') { stop(); a.selectedIndex = (a.selectedIndex + 1) % a.options.length; a.dispatchEvent(new Event('change', { bubbles: true })); }
+  else if (a?.type === 'checkbox' || a?.type === 'radio') { stop(); a.click(); }
+  else if (a?.tagName === 'TEXTAREA' || (a?.tagName === 'INPUT' && a.type !== 'range')) { a.blur(); a.focus(); a.click(); }   // abre o teclado da TV
+}, true);
+
+addEventListener('DOMContentLoaded', () => {
+  const meio = r => [r.left + r.width / 2, r.top + r.height / 2];
+  // tudo que dá para clicar, inclusive blocos que não são botão
+  const itens = () => {
+    const root = tvRoot(), base = tvCands();
+    const extra = [...root.querySelectorAll('div,span,li,label,h2,h3,p,img')].filter(e => e.onclick && !e.matches(TV_SEL) && !e.querySelector(TV_SEL) && !e.closest('.hidden') && !e.parentElement.closest(TV_SEL) && tvVisible(e));
+    return base.concat(extra);
+  };
+  window.tvMove = dir => {
+    let c = itens(); if (!c.length) return;
+    const cur = document.activeElement;
+    if (!c.includes(cur)) return inicial();
+    const r = cur.getBoundingClientRect(), [cx, cy] = meio(r), vert = dir === 'up' || dir === 'down', s = dir === 'down' || dir === 'right' ? 1 : -1;
+    c = c.filter(e => e !== cur).map(e => { const q = e.getBoundingClientRect(), [x, y] = meio(q); return { e, q, dx: x - cx, dy: y - cy }; });
+    let l = c.filter(o => vert ? (s > 0 ? o.q.top >= r.bottom - 6 : o.q.bottom <= r.top + 6) : o.dx * s > 4 && o.q.top < r.bottom && o.q.bottom > r.top);
+    const main = cur.closest('#main');
+    if (vert && main && l.some(o => main.contains(o.e))) l = l.filter(o => main.contains(o.e));   // não pula para o menu no meio da página
+    if (!l.length) l = c.filter(o => (vert ? o.dy : o.dx) * s > 4 && (vert || Math.abs(o.dy) < innerHeight / 4));
+    if (!l.length) return;
+    if (vert) {   // primeiro a linha mais próxima, depois o item mais alinhado
+      const perto = Math.min(...l.map(o => Math.abs(o.dy)));
+      l = l.filter(o => Math.abs(o.dy) < perto + Math.max(30, r.height / 2));
+      l.sort((a, b) => Math.abs(a.dx) - Math.abs(b.dx));
+    } else l.sort((a, b) => Math.abs(a.dx) + Math.abs(a.dy) * 2 - Math.abs(b.dx) - Math.abs(b.dy) * 2);
+    tvFocus(l[0].e);
+  };
+  function inicial() {
+    const c = itens();
+    const e = c.find(x => x.matches('.pcard, .btn.red, .hero .btn, .nbtn, .cta')) || c.find(x => x.matches('.card')) || c.find(x => !x.matches('.mclose')) || c[0];
+    if (e) tvFocus(e);
+  }
+  // lembra onde o foco estava em cada tela e devolve quando ela volta
+  const salvo = new Map(); let tela = null, ultimo = null, t = 0;
+  addEventListener('focusin', e => { if (TV) { ultimo = meio(e.target.getBoundingClientRect()); salvo.set(tvRoot(), e.target); } });
+  new MutationObserver(() => {
+    clearTimeout(t); t = setTimeout(() => {
+      if (!TV) return;
+      const root = tvRoot(), c = itens(), mudou = root !== tela; tela = root;
+      if (c.includes(document.activeElement)) return;
+      const antes = salvo.get(root);
+      if (antes && c.includes(antes)) return tvFocus(antes);
+      if (mudou || !ultimo) return inicial();
+      const d = e => { const [x, y] = meio(e.getBoundingClientRect()); return Math.hypot(x - ultimo[0], y - ultimo[1]); };
+      if (c.length) tvFocus(c.reduce((a, b) => d(b) < d(a) ? b : a));
+    }, 200);
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
 });
