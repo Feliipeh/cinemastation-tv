@@ -100,6 +100,21 @@ async function imdbId(type, tmdbId) {
 }
 
 // abre um link em outro app; devolve false se não existir app para ele (o plugin avisa com completed:false)
+// ---------------- aviso de versão nova (Releases do GitHub) ----------------
+let NEW = null, showUpd = () => {};
+async function checkTvUpdate(cb) {
+  showUpd = cb;
+  try {
+    const r = await fetch('https://api.github.com/repos/Feliipeh/cinemastation-tv/releases/latest'); if (!r.ok) return false;
+    const j = await r.json(), n = Number(String(j.tag_name).replace('tv-', '')), mine = Number(BUILD.split('.')[3] || 0);
+    const apk = (j.assets || []).find(a => a.name.endsWith('.apk'));
+    if (!apk || !(n > mine)) return false;
+    NEW = { version: '1.0.0.' + n, url: apk.browser_download_url };
+    cb({ version: NEW.version });
+    const b = document.querySelector('#updbar button.red'); if (b) b.textContent = 'Baixar agora';
+    return true;
+  } catch { return false; }
+}
 const openUrl = async url => { try { const r = await AppLauncher.openUrl({ url }); return !(r && r.completed === false); } catch { return false; } };
 
 // ---------------- perfis (locais, no aparelho) ----------------
@@ -152,12 +167,12 @@ window.api = {
   deleteProfile: async id => { const d = readP(); d.profiles = d.profiles.filter(x => x.id !== id); if (d.last === id) d.last = null; wj(PK, d); try { LS.removeItem('cs:state:' + id); } catch {} return true; },
   appArgs: async () => ({ tv: true }),
   setFullscreen: async () => true, fullscreen: async () => true,
-  onPlayerBack: () => {}, onUpdateReady: () => {},
+  onPlayerBack: () => {}, onUpdateReady: cb => { setTimeout(() => checkTvUpdate(cb), 5000); },
   // só existem no desktop:
   configInfo: async () => ({ hasUserKey: !!LS.getItem('tmdbKey'), hasBundledKey: !!(await cfg()).tmdbKey, hasKey: !!(await tmdbKey()) }),
   exportConfig: async () => ({ error: 'Só no computador.' }),
   stremioStatus: async () => ({ server: false }), stremioStart: async () => ({ ok: false, how: 'tv' }),
-  updaterStatus: async () => ({ version: BUILD, url: '', fromFile: true }), updaterCheck: async () => ({ status: 'uptodate', current: BUILD }), updaterSetUrl: async () => true, updaterRestart: async () => true, updaterConfirm: async () => true,
+  updaterStatus: async () => ({ version: BUILD, url: '', fromFile: true }), updaterCheck: async () => ((await checkTvUpdate(showUpd)) ? { status: 'ready', version: NEW.version } : { status: 'uptodate', current: BUILD }), updaterSetUrl: async () => true, updaterRestart: async () => { if (NEW && !(await openUrl(NEW.url))) say('Não consegui abrir o download. Baixe o APK pelo app Downloader.'); return true; }, updaterConfirm: async () => true,
   importCsv: nope, openData: nope, pickCover: nope, exportProfile: nope, importProfile: nope,
   saveTicket: async () => { throw new Error('indisponível na TV'); },
 };
