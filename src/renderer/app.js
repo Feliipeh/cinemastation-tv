@@ -7,6 +7,8 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 const hash = s => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7) >>> 0;
+const PATHS = { room: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M16 3.500a4 4 0 0 1 0 7.500M18 15c2.500.700 4 2.700 4 6', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4.500v5M8 14.500v5', lock: 'M6 11h12v10H6zM8.500 11V7.500a3.500 3.500 0 0 1 7 0V11', trophy: 'M7 4h10v5a5 5 0 0 1-10 0zM7 6H3.500c0 3 1.500 4.500 4 4.500M17 6h3.500c0 3-1.500 4.500-4 4.500M12 14v4M8 21h8M10 18h4' };
+const icon = n => { const d = el('span', { class: 'ico' }); d.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${PATHS[n]}"/></svg>`; return d; };
 const IMG = (p, s = 'w342') => (p ? `https://image.tmdb.org/t/p/${s}${p}` : '');
 const bgStyle = p => (p ? `background-image:url("${IMG(p, 'w1280')}")` : `background-image:linear-gradient(135deg,hsl(${hash(p) % 360},45%,22%),#0a0a12)`);
 const T = (ep, p) => API.tmdb(ep, p);
@@ -66,7 +68,7 @@ function nextEp(key) {
 }
 function checkSeriesDone(it) {
   const p = seriesProg(it.key), cur = ST.seen[it.key];
-  if (p.complete && !cur) { keep(it); ST.seen[it.key] = { date: localDate(), series: true, at: Date.now() }; toast(`🏁 Série completa: ${it.title}!`); }
+  if (p.complete && !cur) { keep(it); ST.seen[it.key] = { date: localDate(), series: true, at: Date.now() }; toast(`Série completa: ${it.title}!`); }
   else if (!p.complete && cur?.series) delete ST.seen[it.key];
   refreshBadges(it.key);
 }
@@ -79,9 +81,49 @@ function markEps(it, list, on) {
 async function playNext(it) { await tvInfo(it); const n = nextEp(it.key) || { s: 1, e: 1 }; play(it, n.s, n.e); }
 const lastEpTs = k => Math.max(0, ...Object.values(ST.eps[k] || {}));
 const contSeries = async () => { const l = Object.keys(ST.eps).filter(k => ST.items[k]?.type === 'tv').sort((a, b) => lastEpTs(b) - lastEpTs(a)).map(k => ST.items[k]); await Promise.all(l.map(i => tvInfo(i))); return l.filter(i => !seriesProg(i.key).complete); };
-const nextRow = { pick: it => playNext(it), label: it => { const n = nextEp(it.key); return n ? `▶ T${n.s}E${n.e}` : ''; } };
+const nextRow = { make: (i, o) => wideCard(i, o), pick: it => playNext(it), label: it => { const n = nextEp(it.key); return n ? `▶ T${n.s}E${n.e}` : ''; } };
+
+// ---------- arrastar fileiras com o botão esquerdo ----------
+const DRAG_ROWS = '.scroller, .hsrow, .minirow, .minipos';
+let drag = null, glide = 0;
+addEventListener('pointerdown', e => {
+  cancelAnimationFrame(glide);
+  if (e.pointerType !== 'mouse' || e.button !== 0) return;
+  const box = e.target.closest?.(DRAG_ROWS);
+  if (box && box.scrollWidth > box.clientWidth) drag = { box, x: e.clientX, left: box.scrollLeft, moved: false, last: e.clientX, t: e.timeStamp, v: 0 };
+}, true);
+addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (!(e.buttons & 1)) return endDrag(e);
+  const dx = e.clientX - drag.x;
+  if (!drag.moved && Math.abs(dx) < 6) return;   // abaixo disso ainda é um clique
+  if (!drag.moved) { drag.moved = true; drag.box.classList.add('dragging'); }
+  drag.box.scrollLeft = drag.left - dx;
+  drag.v = (e.clientX - drag.last) / Math.max(1, e.timeStamp - drag.t); drag.last = e.clientX; drag.t = e.timeStamp;
+});
+function endDrag(e) {
+  if (!drag) return; const d = drag; drag = null; if (!d.moved) return;
+  // o clique que vem logo depois de arrastar não pode abrir o filme
+  const stop = ev => { ev.stopPropagation(); ev.preventDefault(); };
+  addEventListener('click', stop, true); setTimeout(() => removeEventListener('click', stop, true), 0);
+  let v = e && e.timeStamp - d.t < 80 ? d.v * 16 : 0;   // continua deslizando um pouco se soltar em movimento
+  const step = () => { if (Math.abs(v) < 0.5) return d.box.classList.remove('dragging'); d.box.scrollLeft -= v; v *= 0.92; glide = requestAnimationFrame(step); };
+  step();
+}
+addEventListener('pointerup', endDrag); addEventListener('pointercancel', endDrag);
+addEventListener('pointerdown', () => { if (drag && !drag.moved) document.querySelectorAll('.dragging').forEach(x => x.classList.remove('dragging')); });
+addEventListener('dragstart', e => { if (e.target.closest?.(DRAG_ROWS)) e.preventDefault(); });
 
 // ---------- cartões e linhas ----------
+const ICONS = {
+  play: '<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>', add: '<path d="M12 5v14M5 12h14"/>',
+  inlist: '<path d="M6 4h12v16l-6-4-6 4z" fill="currentColor"/>', seen: '<path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.500 6.500-10 6.500S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  edit: '<path d="M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3"/>', remove: '<path d="M6 6l12 12M18 6L6 18"/>' };
+function cardBtn(kind, title, fn) {
+  const k = kind.split(' ')[0], b = el('button', { class: kind, title, 'aria-label': title, onclick: e => { e.stopPropagation(); fn(); } });
+  b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>` + (k === 'play' ? '<span>Assistir</span>' : '');
+  return b;
+}
 function card(it, o = {}) {
   remember(it);
   const s = ST.seen[it.key], pr = ST.progress[it.key], sp = it.type === 'tv' ? seriesProg(it.key) : null, ratio = sp && sp.seen && !sp.complete ? sp.pct : pr && pr.d && pr.t / pr.d > 0.02 && pr.t / pr.d < 0.93 ? pr.t / pr.d : 0;
@@ -90,14 +132,41 @@ function card(it, o = {}) {
     s?.rating ? el('div', { class: 'cstars' }, '★ ' + s.rating) : it.mal ? el('div', { class: 'cstars cmal' }, (it.src === 'anilist' ? 'AL ' : 'MAL ') + it.mal.toFixed(1)) : null,
     ratio ? el('div', { class: 'cprog' }, el('i', { style: `width:${ratio * 100}%` })) : null,
     el('div', { class: 'cover' }, el('b', {}, it.title), el('div', { class: 'btns' },
-      el('button', { class: 'play', title: 'Assistir', onclick: e => { e.stopPropagation(); it.type === 'tv' || it.type === 'anime' ? openDetails(it) : play(it); } }, '▶'),
-      el('button', { title: 'Minha lista', onclick: e => { e.stopPropagation(); toggleList(it); } }, '＋'),
-      el('button', { title: 'Marcar como visto', onclick: e => { e.stopPropagation(); toggleSeen(it); } }, '✓'),
-      el('button', { title: 'Editar capa', onclick: e => { e.stopPropagation(); openDetails(it, 'cover'); } }, '✎'),
-      o.onRemove ? el('button', { title: o.removeTitle || 'Remover', onclick: e => { e.stopPropagation(); o.onRemove(it); } }, '✕') : null)));
+      cardBtn('play', 'Assistir', () => (it.type === 'tv' || it.type === 'anime' ? openDetails(it) : play(it))),
+      el('div', { class: 'tools' },
+        cardBtn(ST.list.includes(it.key) ? 'inlist' : 'add', 'Minha lista', () => toggleList(it)),
+        cardBtn('seen' + (ST.seen[it.key] ? ' on' : ''), 'Marcar como visto', () => toggleSeen(it)),
+        cardBtn('edit', 'Editar capa', () => openDetails(it, 'cover')),
+        o.onRemove ? cardBtn('remove', o.removeTitle || 'Remover', () => o.onRemove(it)) : null))));
   if (o.label) { const lb = o.label(it); if (lb) c.append(el('div', { class: 'cnext' }, lb)); }
   return c;
 }
+// arte horizontal: de preferência um backdrop que já venha com o nome do título
+async function wideArt(it) {
+  ST.wide ||= {};
+  if (it.key in ST.wide) return ST.wide[it.key];
+  const r = await T(`/${it.type}/${it.id}/images`, { include_image_language: 'pt,en,null' }); if (r.error) return '';
+  const best = (r.backdrops || []).filter(b => b.iso_639_1 === 'pt' || b.iso_639_1 === 'en').sort((a, b) => LOGO_RANK(a) - LOGO_RANK(b) || b.vote_average - a.vote_average)[0];
+  ST.wide[it.key] = best ? best.file_path : ''; save(); return ST.wide[it.key];
+}
+function wideCard(it, o = {}) {
+  remember(it);
+  const pr = ST.progress[it.key], sp = it.type === 'tv' ? seriesProg(it.key) : null;
+  const ratio = pr && pr.d && pr.t / pr.d > 0.02 && pr.t / pr.d < 0.93 ? pr.t / pr.d : sp && sp.seen && !sp.complete ? sp.pct : 0;
+  const name = el('span', { class: 'wname' }, it.title), pic = el('div', { class: 'wpic', style: bgStyle(it.backdrop || it.poster) }, name);
+  const setBg = path => (pic.style.backgroundImage = `url("${IMG(path, 'w780')}")`);
+  if (it.type !== 'anime') wideArt(it).then(async path => {
+    if (path) { setBg(path); name.remove(); return; }
+    const logo = await logoFor(it); if (logo) name.replaceChildren(el('img', { src: logo, alt: it.title }));
+  }).catch(() => {});
+  pic.append(el('button', { class: 'wplay', title: 'Assistir', onclick: e => { e.stopPropagation(); it.type === 'tv' ? playNext(it) : it.type === 'anime' ? openDetails(it) : play(it); } }, '▶'));
+  if (o.onRemove) pic.append(el('button', { class: 'wx', title: o.removeTitle || 'Remover', onclick: e => { e.stopPropagation(); o.onRemove(it); } }, '✕'));
+  if (ratio) pic.append(el('div', { class: 'wprog' }, el('i', { style: `width:${ratio * 100}%` })));
+  let sub = it.year || '';
+  if (it.type === 'tv') { const n = o.label ? nextEp(it.key) : pr?.s ? pr : nextEp(it.key); if (n) sub = `T${n.s} E${n.e}`; }
+  return el('div', { class: 'wcard', 'data-key': it.key, onclick: () => (o.pick ? o.pick(it) : openDetails(it)) }, pic, el('b', {}, it.title), el('small', {}, sub));
+}
+
 function row(title, loader, o = {}) {
   const sc = el('div', { class: 'scroller' });
   const sec = el('section', { class: 'row fade' }, el('h2', {}, title), el('div', { class: 'rowwrap' },
@@ -105,7 +174,7 @@ function row(title, loader, o = {}) {
     el('button', { class: 'arrow r', onclick: () => sc.scrollBy({ left: sc.clientWidth * 0.85 }) }, '›')));
   const run = () => {
     sc.innerHTML = ''; if (o.showError) sc.append(el('div', { class: 'empty', style: 'margin:10px 4vw;font-size:14px' }, 'Carregando…'));
-    Promise.resolve().then(loader).then(items => { sc.innerHTML = ''; if (!items?.length) return o.showError ? sc.append(el('div', { class: 'empty', style: 'margin:10px 4vw;font-size:14px' }, 'Nada encontrado nesta lista.')) : sec.remove(); items.forEach(i => sc.append(card(i, o))); })
+    Promise.resolve().then(loader).then(items => { sc.innerHTML = ''; if (!items?.length) return o.showError ? sc.append(el('div', { class: 'empty', style: 'margin:10px 4vw;font-size:14px' }, 'Nada encontrado nesta lista.')) : sec.remove(); items.forEach(i => sc.append((o.make || card)(i, o))); })
       .catch(e => { if (!o.showError) return sec.remove(); sc.innerHTML = ''; sc.append(el('div', { class: 'empty', style: 'margin:10px 4vw;font-size:14px' }, 'Não consegui carregar agora: ' + (e.message || e) + '  ', el('button', { onclick: run }, 'Tentar de novo'))); });
   };
   run();
@@ -143,7 +212,7 @@ function removeProgress(it) {
 }
 function setCover(it, url) {
   keep(it); if (url) ST.covers[it.key] = url; else delete ST.covers[it.key];
-  CAT[it.key] = it; applyCover(it.key); save(); toast(url ? 'Capa atualizada ✨' : 'Capa original restaurada'); trophyCheck();
+  CAT[it.key] = it; applyCover(it.key); save(); toast(url ? 'Capa atualizada ' : 'Capa original restaurada'); trophyCheck();
 }
 
 // ---------- logos de título (como na Netflix) ----------
@@ -171,8 +240,8 @@ function titleEl(it, tag = 'h1') { const h = el(tag, {}, it.title); logoFor(it).
 function profileBar(active) {
   const ts = buildTrophies(), pts = ts.filter(t => t.got).reduce((a, t) => a + TIER[t.tier].pts, 0), lvl = 1 + Math.floor(pts / 300);
   return el('div', { class: 'pbar2' }, el('div', { class: 'pinfo' }, avatarEl(PROFILE, 'sm'), el('div', {}, el('b', {}, PROFILE.name), el('small', {}, `${Object.keys(ST.seen).length} no histórico · nível ${lvl}`))),
-    el('div', { class: 'ptabs' }, ...[['diary', '🎞 Assistidos'], ['retro', '📊 Retrospectiva'], ['trophies', '🏆 Troféus']].map(([k, n]) => el('button', { class: active === k ? 'on' : '', onclick: () => go(k) }, n))),
-    el('button', { onclick: () => setTV(!TV) }, TV ? '📺 Sair do Modo TV' : '📺 Modo TV'), el('button', { class: 'pgear', title: 'Configurações', onclick: () => settingsModal() }, '⚙'));
+    el('div', { class: 'ptabs' }, ...[['diary', 'Assistidos'], ['retro', 'Retrospectiva'], ['trophies', 'Troféus']].map(([k, n]) => el('button', { class: active === k ? 'on' : '', onclick: () => go(k) }, n))),
+    el('button', { onclick: () => setTV(!TV) }, TV ? 'Sair do Modo TV' : 'Modo TV'), el('button', { class: 'pgear', title: 'Configurações', onclick: () => settingsModal() }, icon('gear')));
 }
 
 // ---------- páginas ----------
@@ -183,7 +252,7 @@ function go(page, q) {
   const tabKey = page === 'night' ? 'list' : page;
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.page === tabKey)); $('#gear').classList.toggle('on', ['diary', 'retro', 'trophies'].includes(page));
   main.innerHTML = '';
-  ({ anime: pageAnime, night: pageNight, retro: pageRetro, trophies: pageTrophies, home: () => pageHome('all'), tv: () => pageHome('tv'), movie: () => pageHome('movie'), list: pageList, diary: pageDiary, search: pageSearch }[page])();
+  ({ anime: pageAnime, night: pageNight, retro: pageRetro, trophies: pageTrophies, home: () => pageHome('all'), tv: () => pageHome('tv'), movie: () => pageHome('movie'), list: pageList, diary: pageDiary, search: pageSearch, ai: pageAI }[page])();
 }
 async function loadHero(kind, host) {
   const ep = kind === 'tv' ? '/trending/tv/day' : kind === 'movie' ? '/trending/movie/day' : '/trending/all/day';
@@ -202,26 +271,65 @@ const genreRows = (arr, type) => arr.map(([n, id]) => row(n, () => list(`/discov
 function pageHome(kind) {
   const hero = el('div', { class: 'hero' }), rows = el('div', { class: 'rows' });
   main.append(hero, rows); loadHero(kind, hero);
+  queueMicrotask(() => { if (kind !== 'tv') { drawHomeSagas(); loadSagas(); } });
+  const sagas = kind === 'tv' ? null : el('section', { class: 'row', id: 'homesagas' });
   const cont = () => fromLib(Object.entries(ST.progress).filter(([, p]) => p.d && p.t / p.d > 0.02 && p.t / p.d < 0.93).sort((a, b) => b[1].at - a[1].at).map(([k]) => k)).filter(i => kind === 'all' || i.type === kind);
-  if (kind === 'all') rows.append(row('Continuar assistindo', cont, { onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), row('Próximo episódio', contSeries, nextRow), row('Minha lista', () => fromLib(ST.list).slice(0, 60)));
+  if (kind === 'all') rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), row('Próximo episódio', contSeries, nextRow), row('Minha lista', () => fromLib(ST.list).slice(0, 60)), sagas);
   const last = Object.entries(ST.seen).filter(([k]) => ST.items[k]?.type === 'movie').sort((a, b) => (b[1].date || '').localeCompare(a[1].date || ''))[0];
   if (kind === 'all') {
-    rows.append(row('Em alta esta semana', () => list('/trending/all/week')));
+    rows.append(row('Em alta esta semana', () => list('/trending/all/week')), eraRow());
     if (last) rows.append(row('Porque você assistiu ' + ST.items[last[0]].title, () => list(`/movie/${ST.items[last[0]].id}/recommendations`, {}, 'movie')));
     rows.append(row('Filmes populares', () => list('/movie/popular', {}, 'movie')), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG.slice(0, 5), 'movie'));
     rows.append(row('Assistidos recentemente', () => fromLib(Object.entries(ST.seen).filter(([k]) => ST.items[k]).sort((a, b) => (b[1].date || '').localeCompare(a[1].date || '')).slice(0, 40).map(([k]) => k))));
   } else if (kind === 'movie') {
-    rows.append(row('Continuar assistindo', cont, { onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), row('Populares agora', () => list('/movie/popular', {}, 'movie')), row('Em cartaz', () => list('/movie/now_playing', {}, 'movie')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG, 'movie'));
+    rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), sagas, row('Populares agora', () => list('/movie/popular', {}, 'movie')), eraRow(), row('Em cartaz', () => list('/movie/now_playing', {}, 'movie')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG, 'movie'));
   } else {
-    rows.append(row('Continuar assistindo', cont, { onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), row('Próximo episódio', contSeries, nextRow), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('No ar', () => list('/tv/on_the_air', {}, 'tv')), row('Mais bem avaliadas', () => list('/tv/top_rated', {}, 'tv')), ...genreRows(TG, 'tv'));
+    rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), row('Próximo episódio', contSeries, nextRow), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('No ar', () => list('/tv/on_the_air', {}, 'tv')), row('Mais bem avaliadas', () => list('/tv/top_rated', {}, 'tv')), ...genreRows(TG, 'tv'));
   }
 }
+// ---------- vitrine: de volta para os anos 90 e 2000 ----------
+function eraRow() {
+  const page = 1 + Math.floor(Math.random() * 3);
+  const sec = row('De volta para os anos 90 e 2000', () => list('/discover/movie', { 'primary_release_date.gte': '1990-01-01', 'primary_release_date.lte': '2009-12-31', sort_by: 'popularity.desc', 'vote_count.gte': 1500, page }, 'movie'));
+  sec.classList.add('era');
+  const h = sec.querySelector('h2'); h.setAttribute('aria-label', 'De volta para os anos 90 e 2000');
+  h.innerHTML = '<span class="eralogo">DE VOLT<svg viewBox="0 0 34 24" aria-hidden="true"><path d="M17 1 1 12l16 11zM33 1 17 12l16 11z" fill="currentColor"/></svg> PARA</span><span class="erasub">os anos 90 e 2000</span>';
+  return sec;
+}
+
+// ---------- sagas na home ----------
+const sagaPk = p => p.key || 'm:' + p.id;
+const mySagas = () => Object.entries(ST.sagas).filter(([k, sg]) => !k.startsWith('__') && sg.parts?.length >= 2).map(([k, sg]) => {
+  const seen = sg.parts.filter(p => ST.seen[sagaPk(p)]).length, i = sg.parts.findIndex(p => !ST.seen[sagaPk(p)]);
+  return { k, sg, seen, total: sg.parts.length, i, next: sg.parts[i] };
+});
+function sagaHomeTile(x) {
+  const film = x.next || x.sg.parts[0];
+  return el('button', { class: 'hsaga' + (x.next ? '' : ' done'), onclick: () => openSaga(x.k) },
+    el('span', { class: 'hsposter', style: film.poster ? `background-image:url(${IMG(film.poster, 'w342')})` : '' }),
+    el('span', { class: 'hsinfo' }, el('b', {}, x.sg.name.replace(/\s*:\s*$/, '')),
+      el('span', { class: 'hsnext' }, x.next ? `${x.seen ? 'Próximo' : 'Comece por'}: ${film.title}${film.year ? ` (${film.year})` : ''}` : 'Saga completa!'),
+      el('span', { class: 'hssteps' }, x.sg.parts.map(p => el('i', { class: ST.seen[sagaPk(p)] ? 'on' : p === x.next ? 'now' : '' }))),
+      el('small', {}, x.next ? `Filme ${x.i + 1} de ${x.total} · ${x.total - x.seen === 1 ? 'falta 1 para o troféu' : `faltam ${x.total - x.seen} para o troféu`}` : `${x.total} de ${x.total} assistidos`)));
+}
+function drawHomeSagas() {
+  const box = document.getElementById('homesagas'); if (!box) return;
+  const all = mySagas();
+  const going = all.filter(x => x.seen && x.next).sort((a, b) => (a.total - a.seen) - (b.total - b.seen));
+  const done = all.filter(x => !x.next);
+  const show = going.length || done.length ? [...going, ...done] : all.slice(0, 10);
+  box.innerHTML = ''; if (!show.length) return;
+  box.append(el('div', { class: 'hshead' }, el('h2', {}, going.length ? 'Continue suas sagas' : done.length ? 'Suas sagas completas' : 'Sagas para começar'),
+    el('button', { onclick: () => { go('trophies'); main.innerHTML = ''; pageTrophies('saga'); } }, 'Ver todas as sagas')),
+    el('div', { class: 'hsrow' }, show.map(sagaHomeTile)));
+}
+
 function gridPage(title, sub, items, extra, co) {
   const pg = el('div', { class: 'page fade' }, el('h1', {}, title), el('div', { class: 'sub' }, sub), extra || null);
   if (!items.length) pg.append(el('div', { class: 'empty' }, 'Nada por aqui ainda.')); else { const g = el('div', { class: 'grid' }); items.forEach(i => g.append(card(i, co || {}))); pg.append(g); }
   main.append(pg); return pg;
 }
-const pageList = () => gridPage('Minha lista', `${ST.list.length} títulos para ver depois`, fromLib(ST.list), el('div', { class: 'tabsub' }, el('button', { class: 'btn red', onclick: () => go('night') }, '🎲 Noite de Cinema — sortear um filme')), { onRemove: it => { toggleList(it); }, removeTitle: 'Tirar da lista' });
+const pageList = () => gridPage('Minha lista', `${ST.list.length} títulos para ver depois`, fromLib(ST.list), el('div', { class: 'tabsub' }, el('button', { class: 'btn red', onclick: () => go('night') }, 'Noite de Cinema — sortear um filme')), { onRemove: it => { toggleList(it); }, removeTitle: 'Tirar da lista' });
 function pageSearch() {
   const pg = gridPage('Resultados para "' + QUERY + '"', 'Filmes e séries', []); pg.querySelector('.empty')?.remove();
   T('/search/multi', { query: QUERY }).then(r => {
@@ -230,24 +338,75 @@ function pageSearch() {
     const g = el('div', { class: 'grid' }); items.forEach(i => g.append(card(i))); pg.append(g);
   });
 }
+// ---------- aba IA ----------
+const AI = { q: '', found: [], busy: false, msg: '', onlyNew: false };   // fica na memória ao trocar de aba
+const AI_IDEAS = ['Ficção científica com futuro distópico', 'Suspense com final que vira tudo de cabeça para baixo', 'Algo leve para ver a dois', 'Filmes que parecem um sonho'];
+async function aiFind(r) {
+  const type = r.tipo === 'tv' ? 'tv' : 'movie', yk = type === 'tv' ? 'first_air_date_year' : 'year';
+  let s = await T(`/search/${type}`, { query: r.titulo_original, [yk]: r.ano || '' });
+  if (!s.results?.length) s = await T(`/search/${type}`, { query: r.titulo_original });
+  const x = s.results?.[0]; return x ? { it: norm(x, type), why: r.motivo || '' } : null;
+}
+async function aiAsk(more) {
+  if (AI.busy || !AI.q.trim()) return;
+  AI.busy = true; AI.msg = ''; if (!more) AI.found = [];
+  if (PAGE === 'ai') go('ai');
+  try {
+    const r = await API.aiRecommend({ query: AI.q, avoid: AI.found.map(f => f.it.title) });
+    if (r.error) AI.msg = r.error === 'badkey' ? 'O Google recusou a chave. Clique em "Trocar chave" e cole de novo.' : r.error === 'limit' ? 'O limite gratuito foi atingido. Espere um pouco e tente de novo.' : 'A IA não respondeu agora (' + r.error + ').';
+    else {
+      const have = new Set(AI.found.map(f => f.it.key));
+      (await Promise.all(r.items.slice(0, 10).map(aiFind))).forEach(f => { if (f && !have.has(f.it.key)) { have.add(f.it.key); AI.found.push(f); } });
+      if (!AI.found.length) AI.msg = 'Não encontrei nada no catálogo. Tente descrever de outro jeito.';
+    }
+  } catch (e) { AI.msg = 'Algo deu errado (' + e.message + ').'; }
+  AI.busy = false; if (PAGE === 'ai') go('ai');
+}
+function aiKeyForm(pg) {
+  const inp = el('input', { type: 'password', placeholder: 'cole aqui a chave do Gemini' });
+  const ok = async () => { if (inp.value.trim() && await API.aiSetKey(inp.value)) { AI.msg = ''; go('ai'); } };
+  inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
+  pg.append(el('div', { class: 'aibox' }, el('p', {}, 'Para usar a IA, crie uma chave gratuita em aistudio.google.com/apikey (basta uma conta Google) e cole abaixo. Ela fica salva só neste computador.'),
+    el('div', { class: 'airow' }, inp, el('button', { class: 'btn red', onclick: ok }, 'Salvar chave'))));
+}
+async function pageAI() {
+  const pg = el('div', { class: 'page fade' }, el('h1', {}, 'O que você quer assistir?'), el('div', { class: 'sub' }, 'Descreva o tema, o clima ou algo parecido com o que você gostou.'));
+  main.append(pg);
+  if (!(await API.aiHasKey())) return pg.isConnected && aiKeyForm(pg);
+  if (!pg.isConnected) return;
+  const inp = el('input', { placeholder: 'ex.: filme de ficção com futuro distópico', maxlength: '500', value: AI.q });
+  inp.oninput = () => { AI.q = inp.value; };
+  inp.onkeydown = e => { if (e.key === 'Enter') aiAsk(); };
+  const only = el('input', { type: 'checkbox' }); only.checked = AI.onlyNew; only.onchange = () => { AI.onlyNew = only.checked; go('ai'); };
+  pg.append(el('div', { class: 'aibox' }, el('div', { class: 'airow' }, inp, el('button', { class: 'btn red', onclick: () => aiAsk() }, 'Recomendar')),
+    el('div', { class: 'aiopts' }, el('label', {}, only, ' Só o que ainda não vi'), el('button', { onclick: async () => { await API.aiSetKey(''); go('ai'); } }, 'Trocar chave'))));
+  if (!AI.found.length && !AI.busy) pg.append(el('div', { class: 'tabsub aiideas' }, AI_IDEAS.map(t => el('button', { onclick: () => { AI.q = t; aiAsk(); } }, t))));
+  const list = AI.found.filter(f => !AI.onlyNew || !ST.seen[f.it.key]);
+  if (list.length) pg.append(el('div', { class: 'grid' }, list.map(f => el('div', { class: 'aiitem' }, card(f.it), el('b', {}, f.it.title + (f.it.year ? ` (${f.it.year})` : '')), el('small', {}, f.why)))));
+  else if (AI.found.length) pg.append(el('div', { class: 'empty' }, 'Você já viu todos estes. Peça mais sugestões.'));
+  if (AI.busy) pg.append(el('div', { class: 'empty' }, 'Procurando títulos para você…'));
+  if (AI.msg) pg.append(el('div', { class: 'empty' }, AI.msg));
+  if (AI.found.length && !AI.busy) pg.append(el('div', { style: 'text-align:center;padding:30px' }, el('button', { class: 'btn ghost', onclick: () => aiAsk(true) }, 'Mais 10 sugestões')));
+}
+
 function pageDiary(tab = 'films') {
   main.innerHTML = ''; document.getElementById('selbar')?.remove();
   const seenTotal = LBW.length + Object.values(ST.seen).filter(x => !x.lb).length, hrs = Math.round(Object.values(ST.seen).reduce((a, s) => a + (s.runtime || 0), 0) / 60);
-  const tabs = el('div', { class: 'tabsub' }, ...[['films', '🎞 Filmes'], ['tickets', '🎟 Ingressos']].map(([k, n]) => el('button', { class: tab === k ? 'on' : '', onclick: () => pageDiary(k) }, n)));
+  const tabs = el('div', { class: 'tabsub' }, ...[['films', 'Filmes'], ['tickets', 'Ingressos']].map(([k, n]) => el('button', { class: tab === k ? 'on' : '', onclick: () => pageDiary(k) }, n)));
   const pg = el('div', { class: 'page fade' }, profileBar('diary'), el('h1', {}, 'Assistidos'), el('div', { class: 'sub' }, `${seenTotal} filmes no seu diário${hrs ? ` · ${hrs} h registradas aqui no app` : ''} · passe o mouse e clique em ✎ para editar a capa`), tabs);
   main.append(pg);
   if (tab === 'tickets') {
     if (!ST.tickets.length) return pg.append(el('div', { class: 'empty' }, 'Seus ingressos aparecem aqui depois que você terminar um filme.'));
     const g = el('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(500px,1fr));gap:34px 20px;padding:10px 4vw' });
-    ST.tickets.slice().reverse().forEach(t => g.append(el('div', {}, ticketEl(t), el('div', { style: 'margin-top:10px' }, el('button', { onclick: () => saveTicketPng(t) }, '⬇ Salvar imagem')))));
+    ST.tickets.slice().reverse().forEach(t => g.append(el('div', {}, ticketEl(t), el('div', { style: 'margin-top:10px' }, el('button', { onclick: () => saveTicketPng(t) }, 'Salvar imagem')))));
     return pg.append(g);
   }
   const entries = Object.entries(ST.seen).filter(([k]) => ST.items[k]).sort((a, b) => (b[1].date || '').localeCompare(a[1].date || ''));
   if (!entries.length) return pg.append(el('div', { class: 'empty' }, ST.resolve && Object.keys(ST.resolve).length ? 'Nada ainda.' : 'Importando sua biblioteca do Letterboxd...'));
   let selecting = false; const sel = new Set(); let bar = null;
-  const selBtn = el('button', { onclick: () => { selecting = !selecting; sel.clear(); document.querySelectorAll('.card.sel').forEach(c => c.classList.remove('sel')); selBtn.textContent = selecting ? '✕ Cancelar seleção' : '☑ Selecionar vários'; selBtn.classList.toggle('on', selecting); upd(); } }, '☑ Selecionar vários');
+  const selBtn = el('button', { onclick: () => { selecting = !selecting; sel.clear(); document.querySelectorAll('.card.sel').forEach(c => c.classList.remove('sel')); selBtn.textContent = selecting ? '✕ Cancelar seleção' : 'Selecionar vários'; selBtn.classList.toggle('on', selecting); upd(); } }, 'Selecionar vários');
   tabs.append(selBtn);
-  function upd() { bar?.remove(); bar = null; if (!selecting) return; bar = el('div', { id: 'selbar' }, el('b', {}, `${sel.size} selecionados`), el('button', { class: 'btn red', onclick: () => { if (!sel.size) return; const snap = [...sel].map(k => [k, ST.seen[k], ST.tickets.filter(t => t.key === k)]); sel.forEach(k => removeSeen(ST.items[k], true)); toast(`${snap.length} filmes removidos dos assistidos`, () => { snap.forEach(([k, v, t]) => { ST.seen[k] = v; ST.tickets.push(...t); }); save(); pageDiary(); }); sel.clear(); selecting = false; selBtn.textContent = '☑ Selecionar vários'; selBtn.classList.remove('on'); upd(); } }, 'Remover dos assistidos'), el('button', { onclick: () => selBtn.click() }, 'Cancelar')); document.body.append(bar); }
+  function upd() { bar?.remove(); bar = null; if (!selecting) return; bar = el('div', { id: 'selbar' }, el('b', {}, `${sel.size} selecionados`), el('button', { class: 'btn red', onclick: () => { if (!sel.size) return; const snap = [...sel].map(k => [k, ST.seen[k], ST.tickets.filter(t => t.key === k)]); sel.forEach(k => removeSeen(ST.items[k], true)); toast(`${snap.length} filmes removidos dos assistidos`, () => { snap.forEach(([k, v, t]) => { ST.seen[k] = v; ST.tickets.push(...t); }); save(); pageDiary(); }); sel.clear(); selecting = false; selBtn.textContent = 'Selecionar vários'; selBtn.classList.remove('on'); upd(); } }, 'Remover dos assistidos'), el('button', { onclick: () => selBtn.click() }, 'Cancelar')); document.body.append(bar); }
   const co = { onRemove: it => removeSeen(it), removeTitle: 'Remover dos assistidos', pick: (it, c) => { if (!selecting) return openDetails(it); sel.has(it.key) ? sel.delete(it.key) : sel.add(it.key); c.classList.toggle('sel', sel.has(it.key)); upd(); } };
   const g = el('div', { class: 'grid' }); pg.append(g);
   let shown = 0; const more = el('div', { style: 'text-align:center;padding:30px' }, el('button', { class: 'btn ghost', onclick: () => draw() }, 'Mostrar mais'));
@@ -282,7 +441,11 @@ async function openDetails(it, mode) {
   body.append(el('div', {}, el('div', { class: 'meta' }, el('span', { class: 'nota' }, '★ ' + (d.vote_average || 0).toFixed(1)), it.mal ? el('span', { style: 'color:#8fb4ff;font-weight:700' }, (it.src === 'anilist' ? 'AL ' : 'MAL ') + it.mal.toFixed(1)) : null, el('span', { class: 'imdbtag', style: 'color:#f5c518;font-weight:700' }, ST.imdb[it.key] != null ? 'IMDb ' + ST.imdb[it.key].toFixed(1) : ''), full.year ? el('span', {}, full.year) : null, full.runtime ? el('span', {}, full.runtime + ' min') : null, el('span', { class: 'tag' }, it.type === 'tv' ? 'SÉRIE' : 'FILME')),
     el('p', {}, d.overview || 'Sem sinopse disponível.'),
     el('div', { style: 'margin-top:14px' }, el('div', { style: 'color:var(--mut);font-size:13px;margin-bottom:4px' }, 'Sua nota'), stars(mine?.rating || 0, v => { keep(it); ST.seen[it.key] = { ...(ST.seen[it.key] || { date: new Date().toISOString().slice(0, 10) }), rating: v }; save(); refreshBadges(it.key); seenBtn.classList.add('on'); seenBtn.textContent = '✓ Já vi'; trophyCheck(); }, 'small'))),
-    el('div', { class: 'mside' }, el('div', {}, el('b', {}, 'Elenco: '), (d.credits?.cast || []).slice(0, 6).map(c => c.name).join(', ')), el('div', {}, el('b', {}, 'Gêneros: '), (d.genres || []).map(g => g.name).join(', '))));
+    el('div', { class: 'mside' }, peopleLine(it.type === 'tv' ? 'Criação: ' : 'Direção: ', it.type === 'tv' ? d.created_by || [] : (d.credits?.crew || []).filter(c => c.job === 'Director'), it, 'dir'), peopleLine('Elenco: ', (d.credits?.cast || []).slice(0, 10), it, 'act'), el('div', {}, el('b', {}, 'Gêneros: '), (d.genres || []).map(g => g.name).join(', '))));
+  if (it.type === 'movie') mySagas().filter(x => x.sg.parts.some(p => sagaPk(p) === it.key)).slice(0, 1).forEach(x => {
+    const n = x.sg.parts.findIndex(p => sagaPk(p) === it.key) + 1;
+    body.firstChild.insertBefore(el('button', { class: 'sgtag', onclick: () => openSaga(x.k) }, `Filme ${n} de ${x.total} da saga ${x.sg.name} · ver a ordem`), body.firstChild.querySelector('p'));
+  });
   const sm = body.querySelector('.stars'); sm.style.fontSize = '28px';
   if (ST.imdb[it.key] == null) ensureRating(it, false).then(v => { const t = body.querySelector('.imdbtag'); if (t && v != null) t.textContent = 'IMDb ' + v.toFixed(1); });
   if (it.type === 'tv') {
@@ -292,7 +455,7 @@ async function openDetails(it, mode) {
     tvInfo(it).then(info => {
       if (MODAL_KEY !== it.key) return;
       if (!info) return eps.append(el('div', { class: 'empty', style: 'margin:0' }, 'Não consegui carregar os episódios.'));
-      const renderProg = () => { const p = seriesProg(it.key); progBox.innerHTML = ''; progBox.append(el('div', { style: 'margin-bottom:10px' }, el('b', {}, p.complete ? '🏁 Série completa!' : `${p.seen}/${p.total} episódios assistidos`), el('div', { class: 'lbar', style: 'margin-top:6px' }, el('i', { style: `width:${p.pct * 100}%` })))); };
+      const renderProg = () => { const p = seriesProg(it.key); progBox.innerHTML = ''; progBox.append(el('div', { style: 'margin-bottom:10px' }, el('b', {}, p.complete ? 'Série completa!' : `${p.seen}/${p.total} episódios assistidos`), el('div', { class: 'lbar', style: 'margin-top:6px' }, el('i', { style: `width:${p.pct * 100}%` })))); };
       const fillSel = () => { const cur = sel.value; sel.innerHTML = ''; info.seasons.forEach(([sn, n]) => { const sp = seasonProg(it.key, sn); sel.append(el('option', { value: sn }, `Temporada ${sn} · ${sp.seen}/${n}${sp.seen >= n ? ' ✓' : ''}`)); }); if (cur) sel.value = cur; };
       const load = async () => {
         eps.innerHTML = ''; const sn = +sel.value, count = info.seasons.find(x => x[0] === sn)?.[1] || 0, r = await T(`/tv/${it.id}/season/${sn}`);
@@ -305,12 +468,56 @@ async function openDetails(it, mode) {
       const label = () => { const n = nextEp(it.key); playBtn.textContent = ST.eps[it.key] && n ? `▶  Continuar T${n.s}E${n.e}` : '▶  Assistir'; seenBtn.classList.toggle('on', !!ST.seen[it.key]); seenBtn.textContent = ST.seen[it.key] ? '✓ Já vi' : 'Marcar como visto'; };
       const refreshAll = () => { renderProg(); fillSel(); load(); label(); };
       tools.append(el('button', { onclick: () => { const sn = +sel.value, n = info.seasons.find(x => x[0] === sn)?.[1] || 0; markEps(it, Array.from({ length: n }, (_, i) => [sn, i + 1]), seasonProg(it.key, sn).seen < n); refreshAll(); } }, '✓ Marcar/desmarcar temporada'),
-        el('button', { onclick: () => { markEps(it, info.seasons.flatMap(([sn, n]) => Array.from({ length: n }, (_, i) => [sn, i + 1])), !seriesProg(it.key).complete); refreshAll(); } }, '🏁 Marcar/desmarcar série inteira'));
+        el('button', { onclick: () => { markEps(it, info.seasons.flatMap(([sn, n]) => Array.from({ length: n }, (_, i) => [sn, i + 1])), !seriesProg(it.key).complete); refreshAll(); } }, 'Marcar/desmarcar série inteira'));
       fillSel(); const start = nextEp(it.key); sel.value = ST.eps[it.key] && start ? start.s : (info.seasons[0]?.[0] ?? 1); sel.onchange = load; renderProg(); label(); load();
     });
   }
   const recs = (d.recommendations?.results || []).filter(x => x.poster_path || window.__mock).slice(0, 12).map(x => norm(x, it.type));
   if (recs.length) { const mr = el('div', { class: 'minirow' }); recs.forEach(r => { const c = card(r); c.onclick = () => openDetails(r); mr.append(c); }); extra.append(el('div', { class: 'sect' }, el('h3', {}, 'Títulos semelhantes'), mr)); }
+}
+
+// ---------- atores e diretores ----------
+function peopleLine(label, people, from, role) {
+  if (!people.length) return null;
+  return el('div', {}, el('b', {}, label), people.flatMap((p, i) => [i ? ', ' : null, el('button', { class: 'plink', title: 'Ver outras obras de ' + p.name, onclick: () => openPerson(p.id, p.name, from, role) }, p.name)]));
+}
+const NOT_WORK = [10763, 10764, 10767];   // jornal, reality e talk show
+function works(list) {
+  const map = new Map();
+  list.filter(x => (x.media_type === 'movie' || x.media_type === 'tv') && (x.poster_path || window.__mock) && !(x.genre_ids || []).some(g => NOT_WORK.includes(g)))
+    .forEach(x => { const it = norm(x, x.media_type), old = map.get(it.key); map.set(it.key, { it, pop: Math.max(old?.pop || 0, x.vote_count || 0), date: x.release_date || x.first_air_date || '' }); });
+  return [...map.values()];
+}
+// from = título de onde o usuário veio (para o botão Voltar)
+async function openPerson(id, name, from, role) {
+  const token = 'p:' + id; MODAL_KEY = token;
+  const m = $('#modal'); m.classList.remove('hidden'); m.innerHTML = ''; m.onclick = e => { if (e.target === m) closeModal(); };
+  const body = el('div', { class: 'cedit' }, el('h2', {}, name), el('div', { class: 'empty', style: 'margin:14px 0' }, 'Carregando obras…'));
+  m.append(el('div', { class: 'mbox' }, el('button', { class: 'mclose', onclick: closeModal }, '✕'), body)); m.scrollTop = 0;
+  const back = from ? el('button', { class: 'pback', onclick: () => openDetails(from) }, '← Voltar para ' + from.title) : null;
+  if (back) body.prepend(back);
+  const d = await T(`/person/${id}`, { append_to_response: 'combined_credits' });
+  if (MODAL_KEY !== token) return;
+  if (d.error) return body.querySelector('.empty').replaceChildren('Não consegui carregar as obras (' + d.error + '). ', el('button', { onclick: () => openPerson(id, name, from, role) }, 'Tentar de novo'));
+  const cc = d.combined_credits || {};
+  const sets = {
+    act: works((cc.cast || []).filter(x => !/\b(self|himself|herself)\b|ele mesmo|ela mesma/i.test(x.character || ''))),
+    dir: works((cc.crew || []).filter(x => x.job === 'Director' || x.job === 'Series Director' || x.job === 'Creator'))
+  };
+  let tab = sets[role]?.length ? role : sets.act.length ? 'act' : 'dir', order = 'pop';
+  const tabs = el('div', { class: 'crow persontabs' }), g = el('div', { class: 'grid', style: 'padding:0' });
+  const draw = () => {
+    tabs.innerHTML = ''; g.innerHTML = '';
+    [['act', 'Atuação'], ['dir', 'Direção']].forEach(([k, n]) => { if (sets[k].length) tabs.append(el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; draw(); } }, `${n} (${sets[k].length})`)); });
+    const sel = el('select', { class: 'sel', onchange: () => { order = sel.value; draw(); } }, el('option', { value: 'pop' }, 'Mais conhecidos'), el('option', { value: 'new' }, 'Mais recentes'));
+    sel.value = order; tabs.append(sel);
+    sets[tab].slice().sort((a, b) => (order === 'pop' ? b.pop - a.pop : b.date.localeCompare(a.date))).forEach(w => g.append(card(w.it)));
+  };
+  const bio = d.biography ? el('p', { class: 'pbio', title: 'Clique para ler tudo', onclick: () => bio.classList.toggle('full') }, d.biography) : null;
+  body.innerHTML = '';
+  body.append(...[back, el('div', { class: 'phead' }, d.profile_path ? el('img', { src: IMG(d.profile_path, 'w185'), alt: '' }) : null, el('div', {}, el('h2', {}, d.name || name), bio)),
+    sets.act.length || sets.dir.length ? el('div', {}, tabs, g) : el('div', { class: 'empty', style: 'margin:14px 0' }, 'Nenhuma obra encontrada.')].filter(Boolean));
+  if (sets.act.length || sets.dir.length) draw();
 }
 
 // ---------- editor de capa ----------
@@ -319,7 +526,7 @@ async function coverEditor(it, box) {
   const url = el('input', { placeholder: 'ou cole o link de uma imagem (https://...)' });
   box.append(el('button', { class: 'mclose', onclick: closeModal }, '✕'), el('div', { class: 'cedit' }, el('h2', {}, 'Editar capa'), el('div', { style: 'color:var(--mut)' }, it.title + (it.year ? ` (${it.year})` : '')),
     el('div', { class: 'crow' }, url, el('button', { class: 'btn red', onclick: () => url.value.trim() && (setCover(it, url.value.trim()), openDetails(it)) }, 'Aplicar')),
-    el('div', { class: 'crow' }, el('button', { onclick: async () => { const f = await API.pickCover(); if (f) { setCover(it, f); openDetails(it); } } }, '📁 Escolher imagem do computador'), el('button', { onclick: () => { setCover(it, null); openDetails(it); } }, '↺ Restaurar original'), el('button', { onclick: () => openDetails(it) }, '← Voltar')),
+    el('div', { class: 'crow' }, el('button', { onclick: async () => { const f = await API.pickCover(); if (f) { setCover(it, f); openDetails(it); } } }, 'Escolher imagem do computador'), el('button', { onclick: () => { setCover(it, null); openDetails(it); } }, '↺ Restaurar original'), el('button', { onclick: () => openDetails(it) }, '← Voltar')),
     el('h3', { style: 'margin:18px 0 10px' }, 'Pôsteres disponíveis no TMDB'), grid));
   const r = it.type === 'anime' ? { posters: [] } : await T(`/${it.type}/${it.id}/images`, { include_image_language: 'pt,en,null' });
   const posters = (r.posters || []).slice(0, 48); grid.innerHTML = '';
@@ -342,35 +549,259 @@ async function play(it, s = 1, e = 1) {
 const playSearch = it => openPlayer(it, `https://web.stremio.com/#/search?search=${encodeURIComponent(it.title)}`, 1, 1, true);
 async function openPlayer(it, web, s, e, noTrack) {
   if (PLAYER) clearInterval(PLAYER.timer); $('#pnext').classList.add('hidden'); if (it.type === 'tv') tvInfo(it);
-  keep(it); PLAYER = { item: it, s, e, prog: null, noTrack, appUrl: web.replace('https://web.stremio.com/#', 'stremio://') };
+  API.mpvClose?.(); await API.playerClear?.(); keep(it); PLAYER = { item: it, s, e, prog: null, noTrack, appUrl: web.replace('https://web.stremio.com/#', 'stremio://') };
   let srv = (await API.stremioStatus()).server;
   if (!srv && !NO_STREMIO) { toast('Iniciando o servidor do Stremio…'); const rs = await API.stremioStart(); srv = rs.ok; if (!rs.ok) NO_STREMIO = true; }
-  $('#psrv').textContent = srv ? '● Servidor local ativo' : '○ Sem servidor local'; $('#perr').classList.add('hidden');
+  $('#psrv').textContent = srv ? '● Servidor local ativo' : '○ Sem servidor local'; PLAYER.srvUp = !!srv; $('#perr').classList.add('hidden');
   wv = mkWebview(web);
   $('#ptitle').textContent = it.title + (it.type === 'tv' ? ` · T${s}E${e}` : ''); $('#player').classList.remove('hidden');
   $('#papp').onclick = () => API.openApp(web.replace('https://web.stremio.com/#', 'stremio://'));
   $('#pbar').classList.add('show'); setTimeout(() => $('#pbar').classList.remove('show'), 4500);
-  PLAYER.timer = setInterval(poll, 2500);
+  PLAYER.timer = setInterval(poll, 2500); autoSources(PLAYER, web);
 }
+async function autoSources(P, web) {
+  if (ROOM || P.noTrack || !API.sources) return;
+  const hit = web.match(/\/detail\/(movie|series)\/[^/]+\/(tt[\d:]+)$/); if (!hit) return;
+  P.auto = true;
+  try {
+    let addons = [];
+    for (let i = 0; i < 20 && PLAYER === P && !addons.length; i++) {
+      await new Promise(r => setTimeout(r, 500));
+      try { addons = await wv.executeJavaScript("(()=>{try{const p=JSON.parse(localStorage.getItem('profile'));return p&&p.auth?p.addons.map(a=>a.transportUrl):[]}catch(e){return[]}})()").catch(() => []); } catch {}   // a tela pode ainda não estar pronta
+    }
+    if (PLAYER !== P) return;
+    if (!addons.length) return toast('Entre na sua conta do Stremio aqui dentro e abra o título de novo.');
+    P.subs = [addons, hit[1], hit[2]];
+    toast('Procurando fontes…');
+    P.list = await API.sources(addons, hit[1], hit[2], localStorage.getItem('cs:bestAddon') || '');
+    P.all = [...P.list];
+    await nextSource(P);
+  } finally { P.auto = false; }
+}
+async function nextSource(P, at) {
+  P.auto = true;
+  const pr = ST.progress[P.item.key];
+  const same = pr && pr.d && pr.t > 15 && pr.t / pr.d < 0.95 && (P.item.type !== 'tv' || (pr.s === P.s && pr.e === P.e));
+  const start = at || (same ? pr.t : 0);
+  while (PLAYER === P && P.list?.length) {
+    const src = P.list.shift(); P.cur = src;
+    toast(`Testando fonte (${P.list.length} na reserva)…`);
+    const r = await API.mpvOpen(src.url, start, { auto: true, headers: src.headers });
+    if (PLAYER !== P) return API.mpvClose();
+    if (r.ok) { addSubs(P); P.mpv = true; P.auto = false; localStorage.setItem('cs:bestAddon', src.addon); return; }
+    if (r.why === 'cancel' || r.why === 'install') break;
+  }
+  P.auto = false; P.mpv = false;
+  if (PLAYER === P) toast('Nenhuma fonte abriu sozinha. Escolha uma na lista.');
+}
+const mpvTitle = P => P.item.title + (P.item.type === 'tv' ? ` · T${P.s}E${P.e}` : '');
+const srcName = s => {
+  const res = /2160|4k/i.test(s.label) ? '4K' : (s.label.match(/(1080|720|480)p?/) || [])[1];
+  const size = (s.label.match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0];
+  return [res ? (res === '4K' ? res : res + 'p') : 'Outra', size, s.addon.split('.')[0]].filter(Boolean).join(' · ');
+};
+const addSubs = P => {
+  if (P.subs) API.mpvSubs?.(...P.subs);
+  if (P.all) API.mpvList?.(P.all.map(srcName), P.all.indexOf(P.cur) + 1);
+};
+// troca de qualidade pelo menu do player, mantendo o ponto do filme
+API.onMpvPick?.(async i => {
+  const P = PLAYER, src = P?.all?.[i]; if (!src || P.auto || src === P.cur) return;
+  P.auto = true;
+  const at = (await API.mpvState())?.t || P.prog?.t || 0, old = P.cur;
+  toast('Trocando a qualidade…');
+  const go1 = s => API.mpvOpen(s.url, at, { auto: true, headers: s.headers, title: mpvTitle(P) });
+  let r = await go1(src), used = src;
+  if (PLAYER === P && !r.ok && old) { toast('Essa fonte não abriu. Voltando pra anterior…'); r = await go1(old); used = old; }
+  if (PLAYER !== P) return API.mpvClose();
+  P.mpv = r.ok; P.auto = false;
+  if (r.ok) { P.cur = used; addSubs(P); }
+});
+async function startMpv() {
+  const P = PLAYER; if (!P || P.mpv || P.mpvBusy || P.mpvFail || P.auto || IP || ROOM || !API.mpvOpen) return;
+  P.mpvBusy = true;
+  try {
+    const m = await API.playerMedia?.(); if (!m || PLAYER !== P) return;
+    const pr = ST.progress[P.item.key];
+    const same = pr && pr.d && pr.t > 15 && pr.t / pr.d < 0.95 && (P.item.type !== 'tv' || (pr.s === P.s && pr.e === P.e));
+    toast('Abrindo o player… na primeira vez ele baixa o mpv (uns 28 MB).');
+    wv?.executeJavaScript("document.querySelectorAll('video').forEach(v=>{v.pause();v.muted=true})").catch(() => {});
+    const r = await API.mpvOpen(m.url, same ? pr.t : 0, { title: mpvTitle(P) });
+    if (PLAYER !== P) return API.mpvClose();
+    if (r.ok) { addSubs(P); P.mpv = true; $('#perr').classList.add('hidden'); }
+    else { P.mpvFail = true; console.error('player: mpv falhou (' + r.why + ') ' + (r.detail || '')); autoInternal(); }
+  } finally { P.mpvBusy = false; }
+}
+API.onMpvClosed?.(() => { if (PLAYER?.mpv) leavePlayer(); });
 async function poll() {
   if (!PLAYER || !wv) return;
   try {
-    if (!PLAYER.warned && await wv.executeJavaScript("document.body&&document.body.innerText.includes('Video is not supported')")) { PLAYER.warned = true; unsupportedBanner(); }
-    const r = await wv.executeJavaScript("(()=>{const v=document.querySelector('video');return v&&isFinite(v.duration)&&v.duration>0?{t:v.currentTime,d:v.duration,e:v.ended}:null})()");
-    if (!r || PLAYER.noTrack) return; PLAYER.prog = r; const it = PLAYER.item, ratio = r.t / r.d;
+    await startMpv(); if (!PLAYER || PLAYER.mpvBusy || PLAYER.auto) return;
+    if (!PLAYER.mpv && !PLAYER.internal && !PLAYER.warned && await wv.executeJavaScript("(()=>{const v=document.querySelector('video');return !!(document.body&&document.body.innerText.includes('Video is not supported'))||!!(v&&v.error&&v.error.code===4)})()")) { PLAYER.warned = true; console.error('player: video nao suportado (' + ($('#psrv').textContent || '?') + ')'); autoInternal(); }
+    const r = PLAYER.mpv ? await API.mpvState() : PLAYER.internal ? ipState() : await wv.executeJavaScript("(()=>{const v=document.querySelector('video');return v&&isFinite(v.duration)&&v.duration>0?{t:v.currentTime,d:v.duration,e:v.ended}:null})()");
+    if (!r || PLAYER.noTrack) return;
+    if (PLAYER.mpv && r.e && r.t / r.d < 0.9 && PLAYER.list?.length) { toast('A fonte caiu. Trocando…'); return nextSource(PLAYER, r.t); } PLAYER.prog = r; const it = PLAYER.item, ratio = r.t / r.d;
     ST.progress[it.key] = { t: r.t, d: r.d, at: Date.now(), s: PLAYER.s, e: PLAYER.e }; save();
     if (it.type === 'tv' && ratio >= 0.9 && !PLAYER.epMarked) { PLAYER.epMarked = true; markEps(it, [[PLAYER.s, PLAYER.e]], true); }
-    if ((r.e || ratio > 0.985) && !PLAYER.ended) { PLAYER.ended = true; if (it.type === 'movie') { toast('Fim do filme!'); setTimeout(() => leavePlayer(true), 2500); } else if (it.type === 'tv') { delete ST.progress[it.key]; save(); showNextPrompt(); } }
+    if ((r.e || ratio > 0.985) && !PLAYER.ended) { PLAYER.ended = true; if (it.type === 'movie') { toast('Fim do filme!'); setTimeout(() => leavePlayer(true), 2500); } else if (it.type === 'tv') { delete ST.progress[it.key]; save(); API.mpvClose?.(); showNextPrompt(); } }
   } catch {}
 }
-function unsupportedBanner() {
+// grava no log.txt o que o player do app consegue decodificar e como está o servidor (sem guardar links)
+async function reportUnsupported() {
+  try {
+    const page = await wv.executeJavaScript(`(()=>{const T={h264:'video/mp4; codecs="avc1.640028"',hevc:'video/mp4; codecs="hvc1.1.6.L120.B0"',hevc10:'video/mp4; codecs="hvc1.2.4.L150.B0"',vp9:'video/webm; codecs="vp9"',av1:'video/mp4; codecs="av01.0.05M.08"',aac:'audio/mp4; codecs="mp4a.40.2"',ac3:'audio/mp4; codecs="ac-3"',eac3:'audio/mp4; codecs="ec-3"',opus:'audio/webm; codecs="opus"'};const v=document.createElement('video'),s={};for(const k in T){s[k]=(window.MediaSource&&MediaSource.isTypeSupported(T[k])?'S':'n')+'/'+(v.canPlayType(T[k])||'n')}const e=document.querySelector('video');return JSON.stringify({sup:s,err:e&&e.error?{c:e.error.code,m:String(e.error.message||'').slice(0,100)}:null,rota:location.hash.split('/')[1]||''})})()`);
+    const dg = JSON.stringify({ app: (await API.updaterStatus?.().catch(() => ({})))?.version, servidor: $('#psrv').textContent, conversao: { why: PLAYER?.why, detalhe: PLAYER?.whyDetail, teste: PLAYER?.convDiag }, page: JSON.parse(page), ...(await API.playerDiag()) }); if (PLAYER) PLAYER.diagText = dg; console.error('player: diag ' + dg);
+  } catch {}
+}
+async function copyDiag() {
+  const t = PLAYER?.diagText || 'sem dados de diagnóstico ainda (clique em ↻ Recarregar e tente a fonte de novo)';
+  try { await navigator.clipboard.writeText(t); toast('Diagnóstico copiado. Cole aqui na conversa.'); } catch { const a = document.createElement('textarea'); a.value = t; document.body.append(a); a.select(); try { document.execCommand('copy'); toast('Diagnóstico copiado. Cole aqui na conversa.'); } catch { toast('Não consegui copiar.'); } a.remove(); }
+}
+// ---------- player interno: o app converte o que o Chromium não toca (áudio Dolby/DTS, HEVC…) e toca aqui ----------
+let IP = null;
+const fmtT = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+const ipAbs = () => (IP ? Math.min(IP.duration > 0 ? IP.duration : Infinity, IP.offset + ($('#ivid').currentTime || 0)) : 0);
+const ipState = () => (IP && IP.duration > 0 ? { t: Math.min(ipAbs(), IP.duration), d: IP.duration, e: IP.ended } : null);
+const ipCaps = () => { if (localStorage.getItem('cs:noHevcCopy') === '1') return { hevc: false, hevc10: false }; const v = document.createElement('video'), ok = t => !!v.canPlayType(t); return { hevc: ok('video/mp4; codecs="hvc1.1.6.L120.B0"'), hevc10: ok('video/mp4; codecs="hvc1.2.4.L150.B0"') }; };
+const IP_WHY = { noffmpeg: 'Não achei o ffmpeg (ele vem com o Stremio). Clique em "Instalar o FFmpeg".', probe: 'Não consegui ler esse vídeo. O link pode ter expirado: escolha a fonte de novo.', novideo: 'Esse arquivo não tem imagem.', noencoder: 'O ffmpeg encontrado não sabe converter para H.264. Instale o FFmpeg completo.', url: 'Endereço de vídeo inválido.', nomedia: 'Ainda não capturei o endereço do vídeo. Clique na fonte de novo.' };
+function ipMode() {
+  if (!IP) return ''; const m = IP.info.mode, a = IP.info.audio[IP.a], ac = a && /^(aac|mp3)$/i.test(a.codec);
+  return (IP.info.via === 'relay' ? 'Via rede do app · ' : '') + (m.video === 'copy' ? 'Vídeo direto' : 'Vídeo convertido' + (m.encoder ? (m.encoder === 'libx264' ? ' (CPU)' : ' (placa de vídeo)') : '') + (IP.info.video.hdr ? ' · HDR→SDR' : '')) + ' · ' + (!a ? 'Sem áudio' : ac ? 'Áudio direto' : 'Áudio convertido');
+}
+function ipUi() { if (!IP) return; const v = $('#ivid'); $('#iplay').textContent = v.paused ? '▶' : '❚❚'; $('#imode').textContent = ipMode(); $('#idur').textContent = fmtT(IP.duration); }
+function ipTick() {
+  if (!IP) return; const v = $('#ivid'), t = ipAbs(); $('#icur').textContent = fmtT(t);
+  if (!IP.drag && IP.duration > 0) $('#iseek').value = Math.round(t / IP.duration * 1000);
+}
+function ipWake() { const e = $('#ip'); e.classList.remove('idle'); clearTimeout(IP?.idleT); if (IP) IP.idleT = setTimeout(() => { if (IP && !$('#ivid').paused && $('#imenu').classList.contains('hidden')) e.classList.add('idle'); }, 3000); }
+function ipLoad(sk, playNow = true) {
+  const v = $('#ivid'); IP.offset = sk.start; IP.ended = false; IP.n++; $('#ibuf').classList.remove('hidden');
+  v.src = `${IP.base}?ss=${sk.ss}&a=${IP.a}&n=${IP.n}`; if (playNow) v.play().catch(() => {}); ipUi();
+}
+async function ipSeekTo(t) {
+  if (!IP || !(IP.duration > 0)) return; const v = $('#ivid'); t = Math.max(0, Math.min(t, IP.duration - 1));
+  for (let i = 0; i < v.buffered.length; i++) { const a = IP.offset + v.buffered.start(i), b = IP.offset + v.buffered.end(i); if (t >= a + 0.3 && t <= b - 1) { v.currentTime = t - IP.offset; return ipTick(); } }   // já está carregado: pula direto
+  const wasPaused = v.paused, id = IP.id; $('#ibuf').classList.remove('hidden'); const sk = await API.mediaSeek(IP.id, t);
+  if (IP && IP.id === id) ipLoad(sk, !wasPaused);
+}
+async function ipSetAudio(ord) { if (!IP) return; IP.a = ord; const v = $('#ivid'), wasPaused = v.paused, sk = await API.mediaSeek(IP.id, ipAbs()); if (IP) ipLoad(sk, !wasPaused); $('#imenu').classList.add('hidden'); }
+function ipBuildMenu() {
+  const m = $('#imenu'); m.innerHTML = ''; IP.info.audio.forEach(a => m.append(el('button', { class: a.ord === IP.a ? 'on' : '', onclick: () => ipSetAudio(a.ord) }, `${(a.lang || '?').toUpperCase()} · ${a.title || a.codec.toUpperCase()}${a.ch ? ' · ' + (a.ch > 2 ? a.ch - 1 + '.1' : a.ch + '.0') : ''}`)));
+}
+const ipFs = () => { if (document.fullscreenElement) document.exitFullscreen(); else $('#player').requestFullscreen?.().catch(() => {}); };
+async function startInternal(auto) {
+  const P = PLAYER; if (!P || IP || P.ipBusy || !API.mediaOpen) return false; P.ipBusy = true;
+  try {
+    let m = await API.playerMedia?.();
+    if (!m && wv) { try { const u = await wv.executeJavaScript("(()=>{const v=document.querySelector('video');const s=v&&(v.currentSrc||v.src);return /^https?:/.test(s||'')?s:''})()"); if (u) m = { url: u }; } catch {} }   // <video src> direto
+    if (!m) { P.why = 'nomedia'; if (!auto) toast('Ainda não capturei o endereço do vídeo. Clique na fonte de novo e tente em seguida.'); return false; }
+    toast('Convertendo para tocar aqui…');
+    const r = await API.mediaOpen(m.url, ipCaps());
+    if (PLAYER !== P) { if (r.ok) API.mediaClose(r.id); return false; }
+    if (!r.ok) {
+      P.why = r.why; P.whyDetail = r.detail || ''; P.whyHint = r.hint || ''; toast((r.hint === 'network' ? 'Seu PC não consegue abrir o servidor desse vídeo.' : (IP_WHY[r.why] || 'Não consegui converter esse vídeo.')) + (r.detail ? ' Motivo: ' + r.detail + '.' : ''));
+      console.error('player: conversao falhou (' + r.why + ') ' + (r.detail || ''));
+      if (r.why === 'probe' && API.mediaDiagnose) { try { P.convDiag = await API.mediaDiagnose(m.url); } catch {} }   // o que o servidor do vídeo responde, por que o ffprobe falhou
+      return false;
+    }
+    const pr = ST.progress[P.item.key]; let start = 0;
+    if (pr && pr.d && pr.t > 15 && pr.t / pr.d < 0.95 && (P.item.type !== 'tv' || (pr.s === P.s && pr.e === P.e))) start = Math.max(0, Math.min(pr.t, r.duration - 5));
+    IP = { id: r.id, base: r.base, duration: r.duration, offset: 0, a: r.defAudio, info: r, ended: false, n: 0, drag: false, url: m.url };
+    const sk = start > 0 && r.duration > 0 ? await API.mediaSeek(r.id, start) : { start: 0, ss: 0 };
+    P.internal = true; $('#perr').classList.add('hidden'); if (wv) wv.style.visibility = 'hidden';
+    $('#ip').classList.remove('hidden'); $('#iaud').classList.toggle('hidden', r.audio.length < 2); $('#imenu').classList.add('hidden');
+    $('#ivid').volume = Math.max(0, Math.min(1, parseFloat(localStorage.getItem('cs:vol') ?? '1'))); $('#ivol').value = $('#ivid').volume * 100;
+    ipLoad(sk, true); ipWake(); console.error('player: tocando no player interno (' + ipMode() + ')');
+    return true;
+  } finally { P.ipBusy = false; }
+}
+function closeInternal() {
+  if (!IP) return; const v = $('#ivid'), id = IP.id; clearTimeout(IP.idleT); IP = null;
+  try { v.pause(); v.removeAttribute('src'); v.load(); } catch {} API.mediaClose?.(id);
+  $('#ip').classList.add('hidden'); $('#ip').classList.remove('idle'); $('#imenu').classList.add('hidden'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (PLAYER) PLAYER.internal = false; if (wv) wv.style.visibility = '';
+}
+async function autoInternal() {
+  if (localStorage.getItem('cs:autoInternal') !== '0' && await startInternal(true)) return;
+  await reportUnsupported(); unsupportedBanner();
+  if (PLAYER?.why === 'noffmpeg') $('#pff')?.classList.remove('hidden');
+}
+async function installFfmpeg() {
+  const r = await API.installFfmpeg?.();
+  if (r?.ok) toast('Instalando o FFmpeg numa janela do Windows. Quando terminar, clique em "Tocar aqui (converter)".');
+  else { toast('Não consegui iniciar a instalação automática. Abri a página do FFmpeg.'); API.openApp('https://www.gyan.dev/ffmpeg/builds/'); }
+}
+// controles do player interno
+$('#iplay').onclick = () => { const v = $('#ivid'); v.paused ? v.play() : v.pause(); };
+$('#iback').onclick = () => ipSeekTo(ipAbs() - 10); $('#ifwd').onclick = () => ipSeekTo(ipAbs() + 10); $('#ifs').onclick = ipFs;
+$('#ivid').onclick = () => { const v = $('#ivid'); v.paused ? v.play() : v.pause(); }; $('#ivid').ondblclick = ipFs;
+$('#ivol').oninput = e => { const v = $('#ivid'); v.volume = e.target.value / 100; v.muted = false; localStorage.setItem('cs:vol', String(v.volume)); };
+$('#iseek').oninput = e => { if (!IP) return; IP.drag = true; $('#icur').textContent = fmtT(e.target.value / 1000 * IP.duration); };
+$('#iseek').onchange = e => { if (!IP) return; IP.drag = false; ipSeekTo(e.target.value / 1000 * IP.duration); };
+$('#iaud').onclick = () => { const m = $('#imenu'); if (m.classList.contains('hidden')) { ipBuildMenu(); m.classList.remove('hidden'); } else m.classList.add('hidden'); };
+$('#ip').onmousemove = ipWake;
+{
+  const v = $('#ivid');
+  v.addEventListener('play', ipUi); v.addEventListener('pause', () => { ipUi(); ipWake(); }); v.addEventListener('timeupdate', ipTick);
+  v.addEventListener('waiting', () => $('#ibuf').classList.remove('hidden')); v.addEventListener('stalled', () => $('#ibuf').classList.remove('hidden'));
+  for (const ev of ['playing', 'canplay']) v.addEventListener(ev, () => $('#ibuf').classList.add('hidden'));
+  v.addEventListener('ended', () => { if (IP) { IP.ended = true; ipTick(); } });
+  v.addEventListener('error', async () => {   // o Chromium não conseguiu tocar nem convertido
+    if (!IP) return; const hevcCopy = IP.info.video.codec === 'hevc' && IP.info.mode.video === 'copy';
+    if (hevcCopy) {   // a placa/driver anunciou HEVC mas não decodificou: lembra e refaz convertendo
+      localStorage.setItem('cs:noHevcCopy', '1'); const t = ipAbs(), url = IP.url, P = PLAYER; closeInternal(); if (P) { P.ipBusy = false; P.resume = t; }
+      toast('Esse PC não decodifica HEVC direto. Convertendo…'); if (await startInternal(true) && IP && t > 15) { const sk = await API.mediaSeek(IP.id, t); if (IP) ipLoad(sk, true); } return;
+    }
+    console.error('player: o player interno falhou (' + ($('#ivid').error?.code ?? '?') + ')'); closeInternal(); toast('Não consegui tocar esse vídeo nem convertendo.'); unsupportedBanner();
+  });
+}
+addEventListener('keydown', e => {   // atalhos do player interno (antes do Modo TV, por isso fica aqui)
+  if (!IP || e.target?.matches?.('input[type=text],textarea')) return; const v = $('#ivid'), k = e.key, stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+  if (k === ' ' || k === 'k' || k === 'MediaPlayPause') { stop(); v.paused ? v.play() : v.pause(); }
+  else if (k === 'ArrowLeft') { stop(); ipSeekTo(ipAbs() - (e.shiftKey ? 60 : 10)); } else if (k === 'ArrowRight') { stop(); ipSeekTo(ipAbs() + (e.shiftKey ? 60 : 10)); }
+  else if (k === 'ArrowUp' || k === 'ArrowDown') { stop(); v.volume = Math.max(0, Math.min(1, v.volume + (k === 'ArrowUp' ? 0.05 : -0.05))); $('#ivol').value = v.volume * 100; localStorage.setItem('cs:vol', String(v.volume)); }
+  else if (k === 'm') { stop(); v.muted = !v.muted; } else if (k === 'f' || k === 'F') { stop(); ipFs(); }
+  ipWake();
+}, true);
+function unsupportedBanner(reason) {
   const b = $('#perr'); b.classList.remove('hidden'); b.innerHTML = '';
-  b.append(el('p', {}, el('b', {}, 'Esse vídeo não toca dentro do app.'), el('br'), 'Costuma ser torrent ou um formato que precisa do servidor do Stremio. Use o app do Stremio, ou inicie o servidor e tente de novo.'),
-    el('div', { class: 'btns' }, el('button', { class: 'btn red', onclick: () => PLAYER?.appUrl && API.openApp(PLAYER.appUrl) }, '▶ Abrir no app do Stremio'),
-      el('button', { class: 'btn ghost', onclick: async () => { toast('Iniciando o servidor…'); const r = await API.stremioStart(); toast(r.ok ? 'Servidor ativo. Recarregando…' : r.how === 'notfound' ? 'Stremio não encontrado neste PC. Instale o Stremio.' : 'Não consegui iniciar o servidor.'); if (r.ok) { $('#psrv').textContent = '● Servidor local ativo'; $('#perr').classList.add('hidden'); PLAYER.warned = false; wv?.reload(); } } }, 'Iniciar servidor e tentar de novo'), el('button', { onclick: () => $('#perr').classList.add('hidden') }, 'Fechar')));
+  const reset = () => { $('#perr').classList.add('hidden'); if (PLAYER) { PLAYER.warned = false; PLAYER.srvErrors = 0; } };
+  const restart = async () => { toast('Iniciando o servidor…'); const r = await API.stremioStart(); toast(r.ok ? 'Servidor ativo. Recarregando…' : r.how === 'notfound' ? 'Stremio não encontrado neste PC. Instale o Stremio.' : 'Não consegui iniciar o servidor.'); if (r.ok) { $('#psrv').textContent = '● Servidor local ativo'; if (PLAYER) PLAYER.srvUp = true; reset(); wv?.reload(); } };
+  const other = () => { closeInternal(); reset(); try { if (wv?.canGoBack()) wv.goBack(); else wv?.reload(); } catch {} };   // volta para a lista de fontes do Stremio
+  b.append(el('p', {}, el('b', {}, reason === 'server' ? 'O servidor do Stremio não está respondendo.' : 'Esse vídeo não tocou dentro do app.'), el('br'),
+    reason === 'server' ? 'Sem ele, torrents e a conversão de áudio/vídeo não funcionam. Reinicie o servidor ou use o app do Stremio.' : (PLAYER?.why ? 'O servidor do Stremio não conseguiu preparar esse vídeo e a conversão do app também não deu. Veja o motivo abaixo, tente outra fonte ou use o app do Stremio, que tem player próprio.' : 'Fontes 4K, HDR e com áudio Dolby/DTS costumam ser as que falham: o player do app não decodifica esses formatos. Toque no VLC (botão vermelho), tente uma fonte 1080p comum ou use o app do Stremio, que tem player próprio.')),
+    PLAYER?.why ? el('p', { id: 'pwhy', style: 'color:#ffb4c0;margin:4px 0 10px;font-size:13px' }, 'Conversão do app: ' + (PLAYER.whyHint === 'network' ? 'não consegui abrir o servidor do vídeo.' : (IP_WHY[PLAYER.why] || 'falhou.')) + (PLAYER.whyDetail ? ' Motivo: ' + PLAYER.whyDetail + '.' : ''), PLAYER.whyHint === 'network' ? el('span', { id: 'pnet' }, el('br'), 'Isso costuma ser bloqueio de rede: provedor, DNS, firewall ou antivírus. Tente trocar o DNS do Windows para 1.1.1.1 ou 8.8.8.8, ligar uma VPN, liberar o CinemaStation/ffmpeg no antivírus ou escolher outra fonte.') : '') : '',
+    el('div', { class: 'btns' }, API.mediaOpen ? el('button', { class: 'btn red', id: 'pin', onclick: () => startInternal(false).then(async ok => { if (ok) $('#perr').classList.add('hidden'); else { await reportUnsupported(); unsupportedBanner(); } }) }, '▶ Tocar aqui (converter)') : '', el('button', { class: 'btn ghost hidden', id: 'pff', onclick: installFfmpeg }, 'Instalar o FFmpeg (grátis, 1 clique)'), el('button', { class: 'btn ghost hidden', id: 'pext', onclick: playOutside }, '▶ Tocar no player do PC (VLC/mpv/MPC)'), el('button', { class: 'btn ghost hidden', id: 'pvlc', onclick: installVlc }, 'Instalar o VLC (grátis, 1 clique)'),
+      el('button', { class: 'btn ghost', onclick: () => PLAYER?.appUrl && API.openApp(PLAYER.appUrl) }, 'Abrir no app do Stremio'),
+      el('button', { class: 'btn ghost', onclick: other }, '↩ Escolher outra fonte'), el('button', { class: 'btn ghost', onclick: restart }, '⟳ Reiniciar servidor'), el('button', { class: 'btn ghost', onclick: copyDiag }, 'Copiar diagnóstico'), el('button', { onclick: () => $('#perr').classList.add('hidden') }, 'Fechar')));
+  API.playerMedia?.().then(m => { if (m) $('#pext')?.classList.remove('hidden'); });   // só aparece se o app capturou o endereço do vídeo
+  API.hasPlayer?.().then(h => { if (h === false) $('#pvlc')?.classList.remove('hidden'); });   // sem VLC/mpv/MPC instalados: oferece instalar
+}
+async function playOutside() {
+  const m = await API.playerMedia?.(); if (!m) return toast('Ainda não capturei o endereço do vídeo. Clique na fonte de novo e tente em seguida.');
+  const r = await API.playExternal(m.url);
+  if (r.ok) { toast('Abrindo no ' + r.name + '…'); $('#perr').classList.add('hidden'); }
+  else { $('#pvlc')?.classList.remove('hidden'); toast('Você não tem VLC, mpv nem MPC neste PC. Clique em "Instalar o VLC" (grátis).'); }
+}
+async function installVlc() {
+  const r = await API.installVlc?.();
+  if (r?.ok) toast('Instalando o VLC numa janela do Windows. Quando terminar, clique em "Tocar no player do PC" de novo.');
+  else { toast('Não consegui iniciar a instalação automática. Abri a página do VLC.'); API.openApp('https://www.videolan.org/vlc/'); }
+}
+// avisos que vêm do processo principal (links abertos por fora, servidor caiu, conversão falhou)
+async function playerEvent(ev) {
+  if (!PLAYER || !ev) return;
+  if (ev.type === 'external') { toast(`Abri ${ev.host || 'um link'} fora do app. Quando confirmar lá, clique em ↻ Recarregar.`); const r = $('#prel'); r.classList.add('hot'); setTimeout(() => r.classList.remove('hot'), 20000); return; }
+  if (ev.type === 'server-down') {
+    if (NO_STREMIO || !PLAYER.srvUp || PLAYER.srvTried) return; PLAYER.srvTried = true;   // só quando o servidor estava ativo e caiu no meio
+    toast('O servidor do Stremio parou. Reiniciando…'); const r = await API.stremioStart();
+    if (r.ok) { $('#psrv').textContent = '● Servidor local ativo'; $('#perr').classList.add('hidden'); PLAYER.warned = false; wv?.reload(); } else if (!PLAYER.warned) { PLAYER.warned = true; unsupportedBanner('server'); }
+    return;
+  }
+  if (ev.type === 'transcode-error') { PLAYER.srvErrors = (PLAYER.srvErrors || 0) + 1; if (PLAYER.srvErrors >= 2 && !PLAYER.warned) { PLAYER.warned = true; autoInternal(); } }
 }
 async function leavePlayer(finished) {
-  if (!PLAYER) return; if (ROOM) roomPlayerClosed(); const P = PLAYER; PLAYER = null; clearInterval(P.timer); wv?.remove(); wv = null; $('#perr').classList.add('hidden'); $('#player').classList.add('hidden');
+  if (!PLAYER) return; closeInternal(); API.mpvClose?.(); API.playerClear?.(); if (ROOM) roomPlayerClosed(); const P = PLAYER; PLAYER = null; clearInterval(P.timer); wv?.remove(); wv = null; $('#perr').classList.add('hidden'); $('#player').classList.add('hidden');
   $('#pnext').classList.add('hidden');
   if (P.noTrack) return;
   if (P.item.type === 'tv') { if (['home', 'tv', 'anime'].includes(PAGE)) go(PAGE); return; }
@@ -380,7 +811,7 @@ async function leavePlayer(finished) {
 }
 async function showNextPrompt() {
   const P = PLAYER; if (!P) return; const it = P.item; await tvInfo(it); const n = nextEp(it.key), box = $('#pnext'); box.classList.remove('hidden'); box.innerHTML = '';
-  if (!n) return box.append(el('p', {}, el('b', {}, '🏁 Série completa!'), el('br'), `Você assistiu todos os episódios de ${it.title}.`), el('div', { class: 'btns' }, el('button', { class: 'btn red', onclick: () => { box.classList.add('hidden'); leavePlayer(false); } }, 'Sair do player')));
+  if (!n) return box.append(el('p', {}, el('b', {}, 'Série completa!'), el('br'), `Você assistiu todos os episódios de ${it.title}.`), el('div', { class: 'btns' }, el('button', { class: 'btn red', onclick: () => { box.classList.add('hidden'); leavePlayer(false); } }, 'Sair do player')));
   let name = ''; try { const r = await T(`/tv/${it.id}/season/${n.s}`); name = (r.episodes || []).find(x => x.episode_number === n.e)?.name || ''; } catch {}
   let left = 12; const cd = el('span', {}, left), go2 = () => { clearInterval(tm); box.classList.add('hidden'); play(it, n.s, n.e); };
   const tm = setInterval(() => { if (PLAYER !== P) return clearInterval(tm); if (--left <= 0) go2(); else cd.textContent = left; }, 1000);
@@ -442,7 +873,7 @@ function roomClosed(R) {
   clearTimeout(R.rt);
   R.rt = setTimeout(async () => {
     if (ROOM !== R) return; R.retry++;
-    try { const url = await API.roomUrl(); if (!url) throw new Error('conexao'); await roomSocket(R, url, false); toast('Reconectado à sala ✅'); if (PLAYER?.rd?.ready) roomSend({ t: 'ready' }); roomUI(); }
+    try { const url = await API.roomUrl(); if (!url) throw new Error('conexao'); await roomSocket(R, url, false); toast('Reconectado à sala '); if (PLAYER?.rd?.ready) roomSend({ t: 'ready' }); roomUI(); }
     catch (e) { if (ROOM !== R) return; if (e.message === 'noroom' || e.message === 'full' || R.retry > 12) { toast('Não consegui voltar para a sala. Você saiu dela.'); return roomLeave(true); } roomClosed(R); }
   }, wait);
 }
@@ -456,9 +887,9 @@ function roomMsg(R, ev) {
   switch (m.t) {
     case 'members': {
       const before = new Map(R.members.map(x => [x.id, x])), ids = new Set(m.members.map(x => x.id));
-      m.members.forEach(x => { if (!before.has(x.id) && x.id !== R.you) toast(`👋 ${x.name} entrou na sala`); });
+      m.members.forEach(x => { if (!before.has(x.id) && x.id !== R.you) toast(`${x.name} entrou na sala`); });
       before.forEach((x, id) => { if (!ids.has(id) && id !== R.you) toast(`${x.name} saiu da sala`); });
-      if (m.host !== R.host && m.host === R.you && R.host) toast('👑 Você agora é o anfitrião da sala');
+      if (m.host !== R.host && m.host === R.you && R.host) toast('Você agora é o anfitrião da sala');
       R.host = m.host; R.control = m.control; R.members = m.members; roomUI(); break;
     }
     case 'load': R.members = m.members || R.members; roomApplyLoad(m.item, m.s, m.e, m.by); break;
@@ -471,7 +902,7 @@ function roomMsg(R, ev) {
 async function roomApplyLoad(item, s, e, by, keep) {
   const R = ROOM; if (!R || !item) return;
   R.item = item; R.s = s; R.e = e; R.quiet = Date.now() + 2500; if (!keep) R.status = 'waiting';
-  if (by && by !== R.you) toast(`👥 ${roomName(by)} escolheu: ${item.title}${item.type === 'tv' ? ` · T${s}E${e}` : ''}`);
+  if (by && by !== R.you) toast(`${roomName(by)} escolheu: ${item.title}${item.type === 'tv' ? ` · T${s}E${e}` : ''}`);
   const en = $('#end'); if (en && !en.classList.contains('hidden')) { en.classList.add('hidden'); en.innerHTML = ''; }
   closeModal(); HUDSIG = '';
   if (PLAYER && PLAYER.item.key === item.key && PLAYER.s === s && PLAYER.e === e) return roomUI();
@@ -481,17 +912,17 @@ async function roomApplyLoad(item, s, e, by, keep) {
 function roomPlay(it, s, e) {   // chamado pelo play() quando se está em uma sala
   if (!roomCanControl()) return toast('Nesta sala só o anfitrião escolhe o título.');
   if (!ROOM.online) return toast('Sem conexão com a sala agora. Aguarde reconectar.');
-  toast('👥 Abrindo para a sala…'); roomSend({ t: 'load', item: slim(it), s, e });
+  toast('Abrindo para a sala…'); roomSend({ t: 'load', item: slim(it), s, e });
 }
 function roomCount(sec, done) {
   const R = ROOM, c = $('#rcount'); if (!R) return; clearInterval(R.cd); let n = Math.max(1, Math.round(sec));
   c.classList.remove('hidden'); c.textContent = n;
-  R.cd = setInterval(() => { n--; if (n <= 0) { clearInterval(R.cd); c.textContent = '🍿'; setTimeout(() => c.classList.add('hidden'), 800); done(); } else c.textContent = n; }, 1000);
+  R.cd = setInterval(() => { n--; if (n <= 0) { clearInterval(R.cd); c.textContent = 'Já!'; setTimeout(() => c.classList.add('hidden'), 800); done(); } else c.textContent = n; }, 1000);
 }
 function roomOnCtl(m) {
   const R = ROOM; if (!R) return; R.quiet = Date.now() + 3000; R.evq = Date.now() + 500;
   if (m.act === 'play') R.status = 'playing'; else if (m.act === 'pause') R.status = 'paused';
-  if (m.by && m.by !== R.you && m.in === 0) roomNote(`${roomName(m.by)}: ${m.act === 'play' ? '▶ deu play' : m.act === 'pause' ? '⏸ pausou' : '⏩ pulou para ' + Math.floor(m.time / 60) + ':' + String(Math.floor(m.time % 60)).padStart(2, '0')}`);
+  if (m.by && m.by !== R.you && m.in === 0) roomNote(`${roomName(m.by)}: ${m.act === 'play' ? '▶ deu play' : m.act === 'pause' ? 'pausou' : 'pulou para ' + Math.floor(m.time / 60) + ':' + String(Math.floor(m.time % 60)).padStart(2, '0')}`);
   if (!PLAYER || !wv) return;
   if (m.in > 0) { roomExec('pause', m.time); roomCount(m.in / 1000, () => { R.status = 'playing'; R.quiet = Date.now() + 800; R.evq = Date.now() + 300; roomExec('play', null); }); HUDSIG = ''; roomHud(); }
   else roomExec(m.act === 'seek' ? 'seek' : m.act, m.time);
@@ -551,14 +982,14 @@ function roomHud() {
   const live = ROOM.members.filter(m => !m.off), ready = live.filter(m => m.ready), waiting = live.filter(m => !m.ready).map(m => m.name), mine = !!PLAYER.rd?.ready, ctl = roomCanControl();
   const sig = [mine, ready.length, live.length, waiting.join(','), ctl].join('|'); if (sig === HUDSIG) return; HUDSIG = sig;
   h.innerHTML = ''; h.classList.remove('hidden');
-  h.append(el('b', {}, mine ? '✅ Seu vídeo está pronto' : '⏳ Escolha uma fonte no Stremio e dê play'), el('small', {}, `${ready.length}/${live.length} prontos${waiting.length ? ' · esperando ' + waiting.join(', ') : ''}`),
+  h.append(el('b', {}, mine ? 'Seu vídeo está pronto' : 'Escolha uma fonte no Stremio e dê play'), el('small', {}, `${ready.length}/${live.length} prontos${waiting.length ? ' · esperando ' + waiting.join(', ') : ''}`),
     ctl ? el('button', { class: 'btn red', onclick: () => roomSend({ t: 'start', time: ROOM.last && isFinite(ROOM.last.t) ? ROOM.last.t : 0 }) }, '▶ Começar para todos') : el('small', {}, 'O anfitrião começa a sessão.'));
 }
 function roomUI() {
-  const b = $('#roombtn'); if (b) { b.textContent = ROOM ? '👥 ' + ROOM.code : '👥'; b.classList.toggle('on', !!ROOM); b.style.width = ROOM ? 'auto' : ''; b.style.padding = ROOM ? '0 12px' : ''; b.style.fontSize = ROOM ? '15px' : ''; }
+  const b = $('#roombtn'); if (b) { b.replaceChildren(icon('room'), ROOM ? ' ' + ROOM.code : ''); b.classList.toggle('on', !!ROOM); b.style.width = ROOM ? 'auto' : ''; b.style.padding = ROOM ? '0 12px' : ''; b.style.fontSize = ROOM ? '15px' : ''; }
   if (!ROOM) { for (const s of ['#rpanel', '#rhud', '#rcount', '#rbtn']) $(s)?.classList.add('hidden'); return; }
-  roomPanel(); $('#rtitle').textContent = `👥 Sala ${ROOM.code}${ROOM.online ? '' : ' · reconectando…'}`;
-  const mem = $('#rmem'); mem.innerHTML = ''; ROOM.members.forEach(m => mem.append(el('span', { class: 'rchip' + (m.off ? ' off' : '') }, (m.host ? '👑 ' : '') + m.name + (ROOM.status === 'waiting' && ROOM.item && m.ready ? ' ✓' : ''))));
+  roomPanel(); $('#rtitle').textContent = `Sala ${ROOM.code}${ROOM.online ? '' : ' · reconectando…'}`;
+  const mem = $('#rmem'); mem.innerHTML = ''; ROOM.members.forEach(m => mem.append(el('span', { class: 'rchip' + (m.off ? ' off' : '') }, (m.host ? '' : '') + m.name + (ROOM.status === 'waiting' && ROOM.item && m.ready ? ' ✓' : ''))));
   if (document.querySelector('#modal .roomm')) roomModal(); roomHud();
 }
 
@@ -569,8 +1000,8 @@ async function roomModal() {
   m.append(el('div', { class: 'mbox' }, el('button', { class: 'mclose', onclick: closeModal }, '✕'), box));
   if (!ROOM) {
     const url = await API.roomUrl(), codeIn = el('input', { placeholder: 'Código da sala (ex.: K7QF)', maxlength: '6', style: 'text-transform:uppercase;flex:1', onkeydown: e => { e.stopPropagation(); if (e.key === 'Enter') enter(false); } });
-    const enter = async create => { if (!create && !codeIn.value.trim()) return toast('Digite o código da sala.'); const r = await roomJoin(create, codeIn.value.trim()); if (r === 'ok') { toast(create ? '🎉 Sala criada! Passe o código para os amigos.' : '🎉 Você entrou na sala!'); roomModal(); } else if (r === 'nourl') roomModal(); else if (r !== 'ja') toast(ROOM_ERR[r] || 'Não consegui entrar na sala.'); };
-    box.append(el('h2', {}, '👥 Sala de cinema'), note('Assistam juntos: cada um toca o filme no próprio PC (com o Stremio funcionando) e o CinemaStation deixa todo mundo sincronizado: play, pause e pular.'));
+    const enter = async create => { if (!create && !codeIn.value.trim()) return toast('Digite o código da sala.'); const r = await roomJoin(create, codeIn.value.trim()); if (r === 'ok') { toast(create ? 'Sala criada! Passe o código para os amigos.' : 'Você entrou na sala!'); roomModal(); } else if (r === 'nourl') roomModal(); else if (r !== 'ja') toast(ROOM_ERR[r] || 'Não consegui entrar na sala.'); };
+    box.append(el('h2', {}, 'Sala de cinema'), note('Assistam juntos: cada um toca o filme no próprio PC (com o Stremio funcionando) e o CinemaStation deixa todo mundo sincronizado: play, pause e pular.'));
     if (!url) {
       const u = el('input', { placeholder: 'wss://seu-servidor.onrender.com', style: 'flex:1' });
       box.append(note('Falta o endereço do servidor de salas. Cole aqui (você só faz isso uma vez; seus amigos recebem sozinhos pela atualização).'), el('div', { class: 'crow' }, u, el('button', { class: 'btn red', onclick: async () => { const v = u.value.trim(); if (!/^wss?:\/\//.test(v)) return toast('O endereço precisa começar com wss://'); await API.roomSetUrl(v); toast('Endereço salvo'); roomModal(); } }, 'Salvar')));
@@ -580,19 +1011,19 @@ async function roomModal() {
     return;
   }
   const R = ROOM, host = R.host === R.you;
-  box.append(el('h2', {}, `👥 Sala ${R.code}`), note(R.online ? 'Passe esse código para os amigos: botão 👥 → Entrar.' : '⚠ Reconectando ao servidor…'),
-    el('div', { class: 'crow' }, el('button', { class: 'btn white', onclick: () => { try { navigator.clipboard.writeText(R.code).then(() => toast('Código copiado'), () => toast('Código: ' + R.code)); } catch { toast('Código: ' + R.code); } } }, '📋 Copiar código')),
-    el('div', { class: 'rmem big' }, ...R.members.map(x => el('span', { class: 'rchip' + (x.off ? ' off' : '') }, (x.host ? '👑 ' : '') + x.name + (x.id === R.you ? ' (você)' : '') + (x.off ? ' · off' : '')))));
+  box.append(el('h2', {}, `Sala ${R.code}`), note(R.online ? 'Passe esse código para os amigos: botão da sala, no topo → Entrar.' : 'Reconectando ao servidor…'),
+    el('div', { class: 'crow' }, el('button', { class: 'btn white', onclick: () => { try { navigator.clipboard.writeText(R.code).then(() => toast('Código copiado'), () => toast('Código: ' + R.code)); } catch { toast('Código: ' + R.code); } } }, 'Copiar código')),
+    el('div', { class: 'rmem big' }, ...R.members.map(x => el('span', { class: 'rchip' + (x.off ? ' off' : '') }, (x.host ? '' : '') + x.name + (x.id === R.you ? ' (você)' : '') + (x.off ? ' · off' : '')))));
   if (R.item) box.append(note(`Na sala agora: ${R.item.title}${R.item.type === 'tv' ? ` · T${R.s}E${R.e}` : ''}`), el('div', { class: 'crow' }, el('button', { class: 'btn red', onclick: () => roomApplyLoad(R.item, R.s, R.e, null, true) }, '▶ Abrir na minha tela')));
   box.append(note(roomCanControl() ? 'Para escolher o que assistir: abra um filme ou série e clique em Assistir. Abre para todo mundo da sala.' : 'O anfitrião escolhe o que assistir; o filme abre sozinho aqui.'));
   const row = el('div', { class: 'crow', style: 'flex-wrap:wrap' });
-  if (host) row.append(el('button', { onclick: () => { roomSend({ t: 'control', mode: R.control === 'all' ? 'host' : 'all' }); } }, R.control === 'all' ? '🎛 Controle: todos (tocar para só eu)' : '🎛 Controle: só o anfitrião (tocar para todos)'));
+  if (host) row.append(el('button', { onclick: () => { roomSend({ t: 'control', mode: R.control === 'all' ? 'host' : 'all' }); } }, R.control === 'all' ? 'Controle: todos (tocar para só eu)' : 'Controle: só o anfitrião (tocar para todos)'));
   row.append(el('button', { style: 'color:#ff6b81', onclick: () => { roomLeave(); roomModal(); } }, 'Sair da sala'));
   box.append(row);
 }
 
 // ---------- tela de fim ----------
-const TAGS = ['✨ Obra-prima', '😭 Emocionante', '😂 Divertido', '😰 Tenso', '🐢 Lento', '🤯 Surpreendente', '🔁 Reassistiria', '😕 Decepcionou'];
+const TAGS = ['Obra-prima', 'Emocionante', 'Divertido', 'Tenso', 'Lento', 'Surpreendente', 'Reassistiria', 'Decepcionou'];
 function ticketData(it, s, e, rating) {
   const n = LBW.length + Object.values(ST.seen).filter(x => !x.lb).length + 1, rows = 'ABCDEFGHJKLMN';
   return { key: it.key, title: it.title + (it.type === 'tv' ? ` · T${s}E${e}` : ''), year: it.year, poster: posterSrc(it) || '', date: new Date().toISOString(), seat: `FILEIRA ${rows[Math.floor(Math.random() * rows.length)]} · POLTRONA ${1 + Math.floor(Math.random() * 24)}`, room: 'SALA ' + (1 + Math.floor(Math.random() * 9)), no: n, rating: rating || 0 };
@@ -612,7 +1043,7 @@ async function saveTicketPng(t) {
   g.font = 'bold 44px sans-serif'; let y = 120; const words = t.title.split(' '); let line = ''; for (const w of words) { if (g.measureText(line + ' ' + w).width > 600 && line) { g.fillText(line, 305, y); y += 50; line = w; } else line = (line + ' ' + w).trim(); } g.fillText(line, 305, y);
   const d = new Date(t.date); g.font = '600 22px sans-serif'; g.fillText(d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' }) + ' · ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), 305, 300); g.fillText(t.room + ' · ' + t.seat, 305, 335);
   g.fillStyle = '#a33'; g.font = '900 22px sans-serif'; g.fillText('Nº ' + t.no, 880, 55); if (t.rating) { g.fillStyle = '#7a5a10'; g.font = '28px sans-serif'; g.fillText('★'.repeat(Math.floor(t.rating)) + (t.rating % 1 ? '½' : ''), 305, 372); }
-  try { await API.saveTicket(c.toDataURL('image/png'), 'Ingresso - ' + t.title); toast('Ingresso salvo na pasta Imagens/CinemaStation 🎟'); } catch { toast('Não consegui salvar o ingresso.'); }
+  try { await API.saveTicket(c.toDataURL('image/png'), 'Ingresso - ' + t.title); toast('Ingresso salvo na pasta Imagens/CinemaStation '); } catch { toast('Não consegui salvar o ingresso.'); }
 }
 async function endScreen(it, s, e, prog) {
   const E = $('#end'); E.classList.remove('hidden'); E.innerHTML = ''; E.scrollTop = 0;
@@ -625,12 +1056,12 @@ async function endScreen(it, s, e, prog) {
   const done = el('button', { class: 'btn red', onclick: () => {
     review = ta.value.trim(); keep(it); const rt = Math.round((prog?.d || 0) / 60) || CAT[it.key]?.runtime || 0;
     ST.seen[it.key] = { date: new Date().toISOString().slice(0, 10), rating, review, tags: [...tags], runtime: rt, finishedAt: Date.now(), ...(it.type === 'tv' ? { ep: `T${s}E${e}` } : {}) };
-    ST.tickets.push({ ...ticket, rating }); save(); refreshBadges(it.key); E.classList.add('hidden'); E.innerHTML = ''; toast('Salvo no seu diário 🎞'); trophyCheck(); ensureRating(it, true); if (PAGE === 'home') go('home');
+    ST.tickets.push({ ...ticket, rating }); save(); refreshBadges(it.key); E.classList.add('hidden'); E.innerHTML = ''; toast('Salvo no seu diário '); trophyCheck(); ensureRating(it, true); if (PAGE === 'home') go('home');
   } }, 'Concluir e salvar no diário');
   E.append(el('div', { class: 'bd', style: bgStyle(it.backdrop || it.poster) }), el('div', { class: 'grain' }), el('div', { class: 'endc' },
     el('div', { class: 'fim' }, 'FIM'), el('div', { class: 'lead' }, 'Você assistiu ', el('b', {}, it.title)),
     el('div', { class: 'stage' }, tk, el('div', {}, el('div', { style: 'color:var(--mut);margin-bottom:6px' }, 'Qual a sua nota?'), stars(0, v => { rating = v; setTicket(); }), chips, ta,
-      el('div', { class: 'stats' }, `Esse é o seu filme nº ${total + 1} no diário. ${CAT[it.key]?.runtime ? '' : ''}`), el('div', { class: 'endacts' }, done, el('button', { class: 'btn ghost', onclick: () => saveTicketPng({ ...ticket, rating }) }, '🎟 Salvar ingresso'), el('button', { class: 'btn ghost', onclick: () => { E.classList.add('hidden'); E.innerHTML = ''; } }, 'Agora não')))),
+      el('div', { class: 'stats' }, `Esse é o seu filme nº ${total + 1} no diário. ${CAT[it.key]?.runtime ? '' : ''}`), el('div', { class: 'endacts' }, done, el('button', { class: 'btn ghost', onclick: () => saveTicketPng({ ...ticket, rating }) }, 'Salvar ingresso'), el('button', { class: 'btn ghost', onclick: () => { E.classList.add('hidden'); E.innerHTML = ''; } }, 'Agora não')))),
     el('div', { class: 'nextup' }, el('h3', {}, 'Para a próxima sessão'), recs)));
   const r = await T(`/${it.type}/${it.id}/recommendations`);
   (r.results || []).filter(x => x.poster_path || window.__mock).slice(0, 8).forEach(x => { const c = card(norm(x, it.type)); c.onclick = () => { E.classList.add('hidden'); E.innerHTML = ''; openDetails(norm(x, it.type)); }; recs.append(c); });
@@ -663,16 +1094,16 @@ async function importLB() {
 }
 
 // ---------- troféus (platinas) ----------
-const GEN = [['Ação', 28, '💥'], ['Aventura', 12, '🧭'], ['Animação', 16, '🎨'], ['Comédia', 35, '😂'], ['Crime', 80, '🕵️'], ['Documentário', 99, '🎥'], ['Drama', 18, '🎭'], ['Fantasia', 14, '🧙'], ['Terror', 27, '👻'], ['Mistério', 9648, '🔍'], ['Romance', 10749, '💘'], ['Ficção científica', 878, '🚀'], ['Suspense', 53, '😱'], ['Guerra', 10752, '⚔️'], ['Faroeste', 37, '🤠']];
+const GEN = [['Ação', 28, ''], ['Aventura', 12, ''], ['Animação', 16, ''], ['Comédia', 35, ''], ['Crime', 80, ''], ['Documentário', 99, ''], ['Drama', 18, ''], ['Fantasia', 14, ''], ['Terror', 27, ''], ['Mistério', 9648, ''], ['Romance', 10749, ''], ['Ficção científica', 878, ''], ['Suspense', 53, ''], ['Guerra', 10752, ''], ['Faroeste', 37, '']];
 function trophySvg(tier, ic = '') {
-  const g = 'url(#tg-' + (tier === 'platinum' ? 'silver' : tier) + ')', em = ic ? `<text x="50" y="${tier === 'platinum' ? 49 : 43}" font-size="${tier === 'platinum' ? 28 : 24}" text-anchor="middle" style="filter:drop-shadow(0 1px 1px #0006)">${ic}</text>` : '';
+  const g = 'url(#tg-' + (tier === 'platinum' ? 'silver' : tier) + ')', em = false ? `<text x="50" y="${tier === 'platinum' ? 49 : 43}" font-size="${tier === 'platinum' ? 28 : 24}" text-anchor="middle" style="filter:drop-shadow(0 1px 1px #0006)">${ic}</text>` : '';
   if (tier === 'platinum') return `<svg viewBox="0 0 100 100"><path d="M50 84C24 80 12 56 16 18 24 34 32 46 46 62Z" fill="${g}"/><path d="M50 84C76 80 88 56 84 18 76 34 68 46 54 62Z" fill="${g}"/><path d="M44 74H56L59 90H41Z" fill="${g}"/><path d="M26 90H74L69 98H31Z" fill="${g}"/><circle cx="50" cy="40" r="27" fill="url(#tg-blue)" stroke="#d6ecff" stroke-width="2.5"/><ellipse cx="41" cy="27" rx="13" ry="7" fill="#fff" opacity=".35" transform="rotate(-25 41 27)"/>${em}</svg>`;
   return `<svg viewBox="0 0 100 100"><path d="M24 20H9C9 44 20 52 35 54" fill="none" stroke="${g}" stroke-width="7" stroke-linecap="round"/><path d="M76 20H91C91 44 80 52 65 54" fill="none" stroke="${g}" stroke-width="7" stroke-linecap="round"/><path d="M20 12H80C80 46 68 62 50 64 32 62 20 46 20 12Z" fill="${g}"/><path d="M26 16C27 40 34 52 46 58 34 50 28 38 26 16Z" fill="#fff" opacity=".35"/><rect x="43" y="62" width="14" height="16" fill="${g}"/><path d="M28 82H72L67 94H33Z" fill="${g}"/>${em}</svg>`;
 }
 const iconEl = (tier, ic = '', size) => { const d = el('div', { class: 'ticon', style: size ? `width:${size}px;height:${size}px` : '' }); d.innerHTML = trophySvg(tier, ic); return d; };
 const TIER = { bronze: { n: 'Bronze', pts: 15 }, silver: { n: 'Prata', pts: 30 }, gold: { n: 'Ouro', pts: 90 }, platinum: { n: 'Platina', pts: 180 } };
 const TNAMES = ['Iniciado', 'Aficionado', 'Mestre', 'Lenda'];
-const SAGAS = ['Star Wars Collection', 'Harry Potter Collection', 'The Lord of the Rings Collection', 'The Hobbit Collection', 'Indiana Jones Collection', 'Back to the Future Collection', 'The Matrix Collection', 'The Dark Knight Collection', 'Toy Story Collection', 'Alien Collection', 'Jurassic Park Collection', 'Mad Max Collection', 'John Wick Collection', 'Rocky Collection', 'Mission: Impossible Collection', 'James Bond Collection', 'Pirates of the Caribbean Collection', 'The Godfather Collection', 'Terminator Collection', 'Die Hard Collection', 'X-Men Collection', 'Spider-Man Collection', 'Planet of the Apes Collection', 'Rambo Collection'];
+const SAGAS = ['Star Wars Collection', 'Harry Potter Collection', 'The Lord of the Rings Collection', 'The Hobbit Collection', 'Indiana Jones Collection', 'Back to the Future Collection', 'The Matrix Collection', 'The Dark Knight Collection', 'Toy Story Collection', 'Alien Collection', 'Jurassic Park Collection', 'Mad Max Collection', 'John Wick Collection', 'Rocky Collection', 'Mission: Impossible Collection', 'James Bond Collection', 'Pirates of the Caribbean Collection', 'The Godfather Collection', 'Terminator Collection', 'Die Hard Collection', 'X-Men Collection', 'Spider-Man Collection', 'Planet of the Apes Collection', 'Rambo Collection', ..."Avatar;Avengers;Iron Man;Captain America;Thor;Guardians of the Galaxy;Ant-Man;Black Panther;Doctor Strange;Deadpool;Superman;Batman;Wonder Woman;Shazam;Aquaman;Venom;Transformers;Fast and the Furious;The Hunger Games;Twilight;Divergent;The Maze Runner;Fantastic Beasts;The Chronicles of Narnia;Dune;Blade Runner;Predator;RoboCop;Ghostbusters;Men in Black;Bad Boys;Lethal Weapon;Beverly Hills Cop;Rush Hour;Taken;The Equalizer;Kingsman;The Bourne;Ocean's;Sherlock Holmes;Kill Bill;The Expendables;The Mummy;National Treasure;Night at the Museum;Shrek;Kung Fu Panda;Madagascar;How to Train Your Dragon;Despicable Me;Ice Age;Cars;The Incredibles;Frozen;Monsters, Inc.;Finding Nemo;Inside Out;Hotel Transylvania;Cloudy with a Chance of Meatballs;Rio;The Lion King;Sonic the Hedgehog;The Conjuring;Annabelle;Insidious;Saw;Scream;Halloween;Friday the 13th;A Nightmare on Elm Street;Final Destination;Paranormal Activity;The Purge;A Quiet Place;Evil Dead;It;Resident Evil;Underworld;Child's Play;American Pie;The Hangover;Scary Movie;Grown Ups;Legally Blonde;Bridget Jones;Home Alone;Jumanji;Paddington;Karate Kid;Creed;Ip Man;Gremlins;Jaws;Now You See Me;Knives Out;Before Sunrise;Minha Mãe é uma Peça;Tropa de Elite;Se Eu Fosse Você;De Pernas pro Ar;Até que a Sorte nos Separe".split(';')];
 const ruleFn = r => (it, k) => {
   const im = ST.imdb[k], my = ST.seen[k]?.rating;
   if (r.imdbLt != null && !(im != null && im < r.imdbLt)) return false;
@@ -691,12 +1122,12 @@ function describeRule(r, goal) {
   return `Assista ${goal} ${goal === 1 ? 'filme' : 'filmes'} ${p.join(' ')}`.trim();
 }
 const PRESETS = [
-  ['Curioso do ruim', 'bronze', 3, { imdbLt: 4 }, '🙈', 'sofredor', 'Sofredor'], ['Calejado', 'silver', 5, { imdbLt: 4 }, '🩹', 'sofredor', 'Sofredor'], ['Resistente', 'gold', 7, { imdbLt: 4 }, '🛡️', 'sofredor', 'Sofredor'], ['Sofredor', 'platinum', 10, { imdbLt: 4 }, '😭', 'sofredor', 'Sofredor'],
-  ['Mártir do cinema', 'platinum', 3, { imdbLt: 3 }, '⛓️', 'martir', 'Mártir do cinema'],
-  ['Sem medo do trash', 'bronze', 5, { imdbLt: 5 }, '🗑️', 'trash', 'Rei do trash'], ['Rei do trash', 'silver', 15, { imdbLt: 5 }, '👑', 'trash', 'Rei do trash'], ['Lenda do trash', 'platinum', 40, { imdbLt: 5 }, '💩', 'trash', 'Rei do trash'],
-  ['Bom gosto', 'bronze', 10, { imdbGte: 8 }, '🍷', 'elite', 'Alta cultura'], ['Paladar refinado', 'silver', 25, { imdbGte: 8 }, '🥂', 'elite', 'Alta cultura'], ['Elitista', 'gold', 50, { imdbGte: 8 }, '🎩', 'elite', 'Alta cultura'], ['Só obra-prima', 'platinum', 100, { imdbGte: 8 }, '💎', 'elite', 'Alta cultura'],
-  ['Advogado do diabo', 'gold', 5, { myGte: 4.5, imdbLt: 6 }, '😈', 'advogado', 'Advogado do diabo'], ['Defensor do indefensável', 'platinum', 10, { myGte: 4.5, imdbLt: 6 }, '⚖️', 'advogado', 'Advogado do diabo'],
-  ['Contra a corrente', 'silver', 3, { myLte: 1.5, imdbGte: 7.5 }, '🌊', 'corrente', 'Contra a corrente'],
+  ['Curioso do ruim', 'bronze', 3, { imdbLt: 4 }, '', 'sofredor', 'Sofredor'], ['Calejado', 'silver', 5, { imdbLt: 4 }, '', 'sofredor', 'Sofredor'], ['Resistente', 'gold', 7, { imdbLt: 4 }, '', 'sofredor', 'Sofredor'], ['Sofredor', 'platinum', 10, { imdbLt: 4 }, '', 'sofredor', 'Sofredor'],
+  ['Mártir do cinema', 'platinum', 3, { imdbLt: 3 }, '', 'martir', 'Mártir do cinema'],
+  ['Sem medo do trash', 'bronze', 5, { imdbLt: 5 }, '', 'trash', 'Rei do trash'], ['Rei do trash', 'silver', 15, { imdbLt: 5 }, '', 'trash', 'Rei do trash'], ['Lenda do trash', 'platinum', 40, { imdbLt: 5 }, '', 'trash', 'Rei do trash'],
+  ['Bom gosto', 'bronze', 10, { imdbGte: 8 }, '', 'elite', 'Alta cultura'], ['Paladar refinado', 'silver', 25, { imdbGte: 8 }, '', 'elite', 'Alta cultura'], ['Elitista', 'gold', 50, { imdbGte: 8 }, '', 'elite', 'Alta cultura'], ['Só obra-prima', 'platinum', 100, { imdbGte: 8 }, '', 'elite', 'Alta cultura'],
+  ['Advogado do diabo', 'gold', 5, { myGte: 4.5, imdbLt: 6 }, '', 'advogado', 'Advogado do diabo'], ['Defensor do indefensável', 'platinum', 10, { myGte: 4.5, imdbLt: 6 }, '', 'advogado', 'Advogado do diabo'],
+  ['Contra a corrente', 'silver', 3, { myLte: 1.5, imdbGte: 7.5 }, '', 'corrente', 'Contra a corrente'],
 ];
 const longestStreak = dates => { let best = 0, cur = 0, prev = null; for (const x of [...new Set(dates)].sort()) { const t = Date.parse(x + 'T00:00:00Z'); cur = prev !== null && t - prev === 86400000 ? cur + 1 : 1; best = Math.max(best, cur); prev = t; } return best; };
 function buildTrophies() {
@@ -707,35 +1138,35 @@ function buildTrophies() {
   const dates = Object.values(ST.seen).map(x => x.date).filter(Boolean), byDay = {}, byYear = {}; dates.forEach(d => { byDay[d] = (byDay[d] || 0) + 1; byYear[d.slice(0, 4)] = (byYear[d.slice(0, 4)] || 0) + 1; });
   const mv = items.filter(i => i.type === 'movie'), mins = mv.reduce((a, i) => a + (ST.rt[i.key] || ST.seen[i.key]?.runtime || 0), 0), epics = mv.filter(i => (ST.rt[i.key] || 0) >= 180).length;
   // marcos
-  ladder('marcos', 'filmes', 'Filmes assistidos', '🎞️', 'filmes', n, [[1, 'Primeira sessão', 'bronze'], [10, 'Aquecendo os motores', 'bronze'], [25, 'Pegando o jeito', 'bronze'], [50, 'Cinéfilo', 'silver'], [100, 'Centenário', 'silver'], [200, 'Bicentenário', 'silver'], [300, 'Cinéfilo de carteirinha', 'gold'], [500, 'Meio milhar', 'gold'], [750, 'Setecentos e cinquenta', 'gold'], [1000, 'Mil e uma sessões', 'platinum'], [1500, 'Lenda da tela', 'platinum'], [2000, 'Imortal do cinema', 'platinum']], g => `Assista ${g} ${g === 1 ? 'filme' : 'filmes'}`);
-  ladder('marcos', 'horas', 'Horas de cinema', '⏱️', 'h', Math.floor(mins / 60), [[50, 'Sessão da tarde', 'bronze'], [100, 'Cem horas de tela', 'bronze'], [250, 'Rato de sala escura', 'silver'], [500, 'Quinhentas horas', 'silver'], [1000, 'Mil horas de tela', 'gold'], [2000, 'Dois mil e contando', 'platinum'], [3000, 'Vida no cinema', 'platinum']], g => `Some ${g} horas assistindo filmes`);
-  ladder('marcos', 'epicos', 'Épicos de 3 horas', '🏔️', 'filmes', epics, [[3, 'Fôlego de ferro', 'bronze'], [10, 'Épico atrás de épico', 'silver'], [25, 'Mestre das três horas', 'gold'], [50, 'Resistência de cinemateca', 'platinum']], g => `Assista ${g} filmes com 3 horas ou mais`);
-  ladder('marcos', 'sequencia', 'Dias seguidos', '🔥', 'dias', longestStreak(dates), [[3, 'Pegando o hábito', 'bronze'], [7, 'Semana de cinema', 'silver'], [14, 'Quinzena cinéfila', 'gold'], [30, 'Um mês sem faltar', 'platinum'], [100, 'Cem dias seguidos', 'platinum']], g => `Assista a pelo menos 1 filme por dia durante ${g} dias seguidos`);
-  ladder('marcos', 'ano', 'Ano de ouro', '📅', 'filmes', Math.max(0, ...Object.values(byYear)), [[50, 'Meio ano de cinema', 'bronze'], [100, 'Cem num ano só', 'silver'], [200, 'Dois por semana', 'gold'], [365, 'Um por dia', 'platinum']], g => `Assista ${g} filmes em um mesmo ano`);
-  ladder('marcos', 'dia', 'Maratona no mesmo dia', '🏃', 'filmes', Math.max(0, ...Object.values(byDay)), [[3, 'Sessão tripla', 'bronze'], [5, 'Festival particular', 'silver'], [8, 'Maratona insana', 'platinum']], g => `Assista ${g} filmes no mesmo dia`);
+  ladder('marcos', 'filmes', 'Filmes assistidos', '', 'filmes', n, [[1, 'Primeira sessão', 'bronze'], [10, 'Aquecendo os motores', 'bronze'], [25, 'Pegando o jeito', 'bronze'], [50, 'Cinéfilo', 'silver'], [100, 'Centenário', 'silver'], [200, 'Bicentenário', 'silver'], [300, 'Cinéfilo de carteirinha', 'gold'], [500, 'Meio milhar', 'gold'], [750, 'Setecentos e cinquenta', 'gold'], [1000, 'Mil e uma sessões', 'platinum'], [1500, 'Lenda da tela', 'platinum'], [2000, 'Imortal do cinema', 'platinum']], g => `Assista ${g} ${g === 1 ? 'filme' : 'filmes'}`);
+  ladder('marcos', 'horas', 'Horas de cinema', '', 'h', Math.floor(mins / 60), [[50, 'Sessão da tarde', 'bronze'], [100, 'Cem horas de tela', 'bronze'], [250, 'Rato de sala escura', 'silver'], [500, 'Quinhentas horas', 'silver'], [1000, 'Mil horas de tela', 'gold'], [2000, 'Dois mil e contando', 'platinum'], [3000, 'Vida no cinema', 'platinum']], g => `Some ${g} horas assistindo filmes`);
+  ladder('marcos', 'epicos', 'Épicos de 3 horas', '', 'filmes', epics, [[3, 'Fôlego de ferro', 'bronze'], [10, 'Épico atrás de épico', 'silver'], [25, 'Mestre das três horas', 'gold'], [50, 'Resistência de cinemateca', 'platinum']], g => `Assista ${g} filmes com 3 horas ou mais`);
+  ladder('marcos', 'sequencia', 'Dias seguidos', '', 'dias', longestStreak(dates), [[3, 'Pegando o hábito', 'bronze'], [7, 'Semana de cinema', 'silver'], [14, 'Quinzena cinéfila', 'gold'], [30, 'Um mês sem faltar', 'platinum'], [100, 'Cem dias seguidos', 'platinum']], g => `Assista a pelo menos 1 filme por dia durante ${g} dias seguidos`);
+  ladder('marcos', 'ano', 'Ano de ouro', '', 'filmes', Math.max(0, ...Object.values(byYear)), [[50, 'Meio ano de cinema', 'bronze'], [100, 'Cem num ano só', 'silver'], [200, 'Dois por semana', 'gold'], [365, 'Um por dia', 'platinum']], g => `Assista ${g} filmes em um mesmo ano`);
+  ladder('marcos', 'dia', 'Maratona no mesmo dia', '', 'filmes', Math.max(0, ...Object.values(byDay)), [[3, 'Sessão tripla', 'bronze'], [5, 'Festival particular', 'silver'], [8, 'Maratona insana', 'platinum']], g => `Assista ${g} filmes no mesmo dia`);
   // gêneros
   GEN.forEach(([gn, gid, ic]) => { const f = ruleFn({ genre: gid }); ladder('gênero', 'g' + gid, gn, ic, 'filmes', countBy(f), [[15, `Iniciado · ${gn}`, 'bronze'], [40, `Aficionado · ${gn}`, 'silver'], [80, `Mestre · ${gn}`, 'gold'], [150, `Lenda · ${gn}`, 'platinum']], g => `Assista ${g} filmes de ${gn}`, f); });
   // décadas
-  for (let d = 1930; d <= 2020; d += 10) { const f = ruleFn({ decade: d }), t = d < 1970 ? [5, 15, 30, 60] : [15, 40, 80, 150]; ladder('tempo', 'dec' + d, `Anos ${String(d).slice(2)} (${d}s)`, '⏳', 'filmes', countBy(f), [[t[0], `Viajante · anos ${String(d).slice(2)}`, 'bronze'], [t[1], `Explorador · anos ${String(d).slice(2)}`, 'silver'], [t[2], `Especialista · anos ${String(d).slice(2)}`, 'gold'], [t[3], `Memória viva · anos ${String(d).slice(2)}`, 'platinum']], g => `Assista ${g} filmes dos anos ${d}`, f); }
+  for (let d = 1930; d <= 2020; d += 10) { const f = ruleFn({ decade: d }), t = d < 1970 ? [5, 15, 30, 60] : [15, 40, 80, 150]; ladder('tempo', 'dec' + d, `Anos ${String(d).slice(2)} (${d}s)`, '', 'filmes', countBy(f), [[t[0], `Viajante · anos ${String(d).slice(2)}`, 'bronze'], [t[1], `Explorador · anos ${String(d).slice(2)}`, 'silver'], [t[2], `Especialista · anos ${String(d).slice(2)}`, 'gold'], [t[3], `Memória viva · anos ${String(d).slice(2)}`, 'platinum']], g => `Assista ${g} filmes dos anos ${d}`, f); }
   const decs = new Set(items.filter(i => i.year >= 1930).map(i => Math.floor(i.year / 10) * 10)); let cov = 0; for (let d = 1930; d <= 2020; d += 10) if (decs.has(d)) cov++;
-  add('viajante', 'tempo', 'platinum', 'Viajante do tempo', 'Assista ao menos um filme de cada década, de 1930 a 2020', cov, 10, '🕰️', null, null, 'viajante', 'Viajante do tempo', '🕰️', 'décadas');
+  add('viajante', 'tempo', 'platinum', 'Viajante do tempo', 'Assista ao menos um filme de cada década, de 1930 a 2020', cov, 10, '', null, null, 'viajante', 'Viajante do tempo', '', 'décadas');
   // nota IMDb
   PRESETS.forEach(([nm, tier, goal, r, ic, grp, gname]) => { const f = ruleFn(r); add('p:' + nm, 'imdb', tier, nm, describeRule(r, goal), countBy(f), goal, ic, null, f, grp, gname, null, 'filmes'); });
   // sagas
-  for (const [k, sg] of Object.entries(ST.sagas)) if (sg.parts?.length >= 2) add('saga:' + k, k === '__animetop' ? 'anime' : 'saga', 'platinum', 'Platina · ' + (k === '__animetop' ? 'Top 50 dos animes' : sg.name), `Assista todos os ${sg.parts.length} títulos`, sg.parts.filter(p => ST.seen[p.key || 'm:' + p.id]).length, sg.parts.length, k === '__top' || k === '__animetop' ? '🥇' : '🎬', k);
+  for (const [k, sg] of Object.entries(ST.sagas)) if (sg.parts?.length >= 2) add('saga:' + k, k === '__animetop' ? 'anime' : 'saga', 'platinum', 'Platina · ' + (k === '__animetop' ? 'Top 50 dos animes' : sg.name), `Assista todos os ${sg.parts.length} títulos`, sg.parts.filter(p => ST.seen[p.key || 'm:' + p.id]).length, sg.parts.length, k === '__top' || k === '__animetop' ? '' : '', k);
   // séries de verdade
   const epKeys = Object.keys(ST.eps || {}), epTotal = epKeys.reduce((a, k) => a + epCount(k), 0), doneSeries = epKeys.filter(k => seriesProg(k).complete);
-  ladder('serie', 'ep_total', 'Episódios assistidos', '📺', 'episódios', epTotal, [[10, 'Maratonando', 'bronze'], [50, 'Sessão de série', 'bronze'], [100, 'Viciado em séries', 'silver'], [250, 'Maratonista de TV', 'silver'], [500, 'Veterano das séries', 'gold'], [1000, 'Mil episódios', 'gold'], [2500, 'Lenda da TV', 'platinum'], [5000, 'Imortal da TV', 'platinum']], g => `Marque ${g} episódios como vistos`);
-  ladder('serie', 'series_done', 'Séries completas', '🏁', 'séries', doneSeries.length, [[1, 'Primeira série completa', 'bronze'], [3, 'Três séries completas', 'silver'], [5, 'Cinco séries completas', 'silver'], [10, 'Dez séries completas', 'gold'], [25, 'Colecionador de finais', 'gold'], [50, 'Lenda das séries', 'platinum']], g => `Complete ${g} ${g === 1 ? 'série' : 'séries'} (todos os episódios)`);
-  epKeys.forEach(k => { const info = ST.tvinfo[k], ti = ST.items[k]; if (info?.total >= 2 && ti) { add('serie:' + k, 'serie', 'platinum', 'Platina · ' + ti.title, `Assista todos os ${info.total} episódios`, epCount(k), info.total, '📺', null, null, 'serie:' + k, ti.title, '📺', 'episódios'); T[T.length - 1].skey = k; } });
+  ladder('serie', 'ep_total', 'Episódios assistidos', '', 'episódios', epTotal, [[10, 'Maratonando', 'bronze'], [50, 'Sessão de série', 'bronze'], [100, 'Viciado em séries', 'silver'], [250, 'Maratonista de TV', 'silver'], [500, 'Veterano das séries', 'gold'], [1000, 'Mil episódios', 'gold'], [2500, 'Lenda da TV', 'platinum'], [5000, 'Imortal da TV', 'platinum']], g => `Marque ${g} episódios como vistos`);
+  ladder('serie', 'series_done', 'Séries completas', '', 'séries', doneSeries.length, [[1, 'Primeira série completa', 'bronze'], [3, 'Três séries completas', 'silver'], [5, 'Cinco séries completas', 'silver'], [10, 'Dez séries completas', 'gold'], [25, 'Colecionador de finais', 'gold'], [50, 'Lenda das séries', 'platinum']], g => `Complete ${g} ${g === 1 ? 'série' : 'séries'} (todos os episódios)`);
+  epKeys.forEach(k => { const info = ST.tvinfo[k], ti = ST.items[k]; if (info?.total >= 2 && ti) { add('serie:' + k, 'serie', 'platinum', 'Platina · ' + ti.title, `Assista todos os ${info.total} episódios`, epCount(k), info.total, '', null, null, 'serie:' + k, ti.title, '', 'episódios'); T[T.length - 1].skey = k; } });
   // animes
   const animes = items.filter(isAnime), aMovies = animes.filter(i => i.type === 'movie'), aTv = animes.filter(i => i.type !== 'movie');
-  ladder('anime', 'anime_total', 'Animes assistidos', '🍥', 'animes', animes.length, [[1, 'Primeiro anime', 'bronze'], [5, 'Otaku iniciante', 'bronze'], [15, 'Otaku de fim de semana', 'bronze'], [30, 'Otaku de carteirinha', 'silver'], [60, 'Veterano de temporadas', 'silver'], [100, 'Mestre otaku', 'gold'], [200, 'Lenda dos animes', 'platinum']], g => `Assista ${g} ${g === 1 ? 'anime' : 'animes'} (séries ou filmes)`, null);
-  ladder('anime', 'anime_tv', 'Séries de anime', '📺', 'séries', aTv.length, [[3, 'Maratonista de temporada', 'bronze'], [10, 'Veterano de séries', 'silver'], [25, 'Sensei das séries', 'gold'], [50, 'Mestre das séries', 'platinum']], g => `Marque ${g} ${g === 1 ? 'série' : 'séries'} de anime como ${g === 1 ? 'vista' : 'vistas'}`);
-  ladder('anime', 'anime_movie', 'Filmes de anime', '🎬', 'filmes', aMovies.length, [[1, 'Primeiro filme de anime', 'bronze'], [5, 'Cinema japonês', 'silver'], [15, 'Cinéfilo do anime', 'gold'], [30, 'Lenda do cinema animado', 'platinum']], g => `Assista ${g} ${g === 1 ? 'filme' : 'filmes'} de anime`);
-  ladder('anime', 'anime_elite', 'Animes de elite (IMDb 8+)', '💎', 'animes', animes.filter(i => (ST.imdb[i.key] ?? 0) >= 8).length, [[3, 'Bom gosto otaku', 'bronze'], [8, 'Paladar refinado otaku', 'silver'], [15, 'Elitista dos animes', 'gold'], [30, 'Só obra-prima animada', 'platinum']], g => `Assista ${g} animes com nota IMDb 8 ou mais`);
-  ladder('anime', 'anime_season', 'Em dia com o ano', '🌸', 'animes', animes.filter(i => i.year === new Date().getFullYear()).length, [[3, 'Em dia com a temporada', 'bronze'], [8, 'Acompanhando o ano', 'silver'], [15, 'Rei da temporada', 'gold']], g => `Assista ${g} animes lançados neste ano`);
-  ladder('anime', 'anime_classic', 'Clássicos (antes de 2000)', '📼', 'animes', animes.filter(i => i.year && i.year < 2000).length, [[2, 'Raízes do anime', 'bronze'], [5, 'Retrô otaku', 'silver'], [10, 'Arqueólogo dos animes', 'gold'], [20, 'Memória viva do anime', 'platinum']], g => `Assista ${g} animes lançados antes de 2000`);
+  ladder('anime', 'anime_total', 'Animes assistidos', '', 'animes', animes.length, [[1, 'Primeiro anime', 'bronze'], [5, 'Otaku iniciante', 'bronze'], [15, 'Otaku de fim de semana', 'bronze'], [30, 'Otaku de carteirinha', 'silver'], [60, 'Veterano de temporadas', 'silver'], [100, 'Mestre otaku', 'gold'], [200, 'Lenda dos animes', 'platinum']], g => `Assista ${g} ${g === 1 ? 'anime' : 'animes'} (séries ou filmes)`, null);
+  ladder('anime', 'anime_tv', 'Séries de anime', '', 'séries', aTv.length, [[3, 'Maratonista de temporada', 'bronze'], [10, 'Veterano de séries', 'silver'], [25, 'Sensei das séries', 'gold'], [50, 'Mestre das séries', 'platinum']], g => `Marque ${g} ${g === 1 ? 'série' : 'séries'} de anime como ${g === 1 ? 'vista' : 'vistas'}`);
+  ladder('anime', 'anime_movie', 'Filmes de anime', '', 'filmes', aMovies.length, [[1, 'Primeiro filme de anime', 'bronze'], [5, 'Cinema japonês', 'silver'], [15, 'Cinéfilo do anime', 'gold'], [30, 'Lenda do cinema animado', 'platinum']], g => `Assista ${g} ${g === 1 ? 'filme' : 'filmes'} de anime`);
+  ladder('anime', 'anime_elite', 'Animes de elite (IMDb 8+)', '', 'animes', animes.filter(i => (ST.imdb[i.key] ?? 0) >= 8).length, [[3, 'Bom gosto otaku', 'bronze'], [8, 'Paladar refinado otaku', 'silver'], [15, 'Elitista dos animes', 'gold'], [30, 'Só obra-prima animada', 'platinum']], g => `Assista ${g} animes com nota IMDb 8 ou mais`);
+  ladder('anime', 'anime_season', 'Em dia com o ano', '', 'animes', animes.filter(i => i.year === new Date().getFullYear()).length, [[3, 'Em dia com a temporada', 'bronze'], [8, 'Acompanhando o ano', 'silver'], [15, 'Rei da temporada', 'gold']], g => `Assista ${g} animes lançados neste ano`);
+  ladder('anime', 'anime_classic', 'Clássicos (antes de 2000)', '', 'animes', animes.filter(i => i.year && i.year < 2000).length, [[2, 'Raízes do anime', 'bronze'], [5, 'Retrô otaku', 'silver'], [10, 'Arqueólogo dos animes', 'gold'], [20, 'Memória viva do anime', 'platinum']], g => `Assista ${g} animes lançados antes de 2000`);
   // secretos
   const sec = (id, tier, name, desc, hint, cur, goal, icon) => { add(id, 'secreto', tier, name, desc, cur, goal, icon, null, null, id, name, icon, ''); const t = T[T.length - 1]; t.secret = true; t.hint = hint; };
   const seenArr = Object.entries(ST.seen), yearNow = new Date().getFullYear(), st = ST.stats || {};
@@ -743,30 +1174,30 @@ function buildTrophies() {
   const myImdb = k => ST.imdb[k];
   const minsByDay = {}; seenArr.forEach(([k, x]) => { if (x.date && ST.items[k]?.type === 'movie') minsByDay[x.date] = (minsByDay[x.date] || 0) + (ST.rt[k] || x.runtime || 0); });
   const dayHas = (pred) => { const m = {}; seenArr.forEach(([k, x]) => { if (x.date) (m[x.date] ||= []).push(k); }); return Object.values(m).some(ks => pred(ks)); };
-  sec('s_coruja', 'bronze', 'Coruja', 'Termine ou marque um filme entre meia-noite e 5h da manhã', 'Algo que só acontece depois da meia-noite…', seenArr.some(([, x]) => { const h = hourOf(x); return h >= 0 && h < 5; }) ? 1 : 0, 1, '🦉');
-  sec('s_coracao', 'silver', 'Coração mole', 'Dê 5★ a 10 filmes', 'Generosidade tem limite?', seenArr.filter(([, x]) => x.rating === 5).length, 10, '💖');
-  sec('s_pedra', 'gold', 'Coração de pedra', 'Dê 1★ ou menos a um filme com IMDb 8 ou mais', 'Nem os queridinhos da crítica escapam…', seenArr.filter(([k, x]) => x.rating != null && x.rating <= 1 && (myImdb(k) ?? 0) >= 8).length, 1, '🪨');
-  sec('s_cartaz', 'bronze', 'Em cartaz', `Assista 5 filmes lançados em ${yearNow}`, 'Estar em dia com o presente…', items.filter(i => i.year === yearNow).length, 5, '🎟️');
-  sec('s_arqueologo', 'silver', 'Arqueólogo', 'Assista 3 filmes de antes de 1940', 'Escavando o passado do cinema…', items.filter(i => i.year && i.year < 1940).length, 3, '🏺');
-  sec('s_mudo', 'gold', 'Era do cinema mudo', 'Assista a um filme de antes de 1930', 'Sem som, só imagem…', items.filter(i => i.year && i.year < 1930).length, 1, '🎞️');
-  sec('s_perdido', 'gold', 'Dia perdido', 'Assista 8 horas ou mais de filmes no mesmo dia', 'Um dia inteiro sem ver a luz do sol…', Math.floor(Math.max(0, ...Object.values(minsByDay)) / 60), 8, '🕳️');
-  sec('s_dupla', 'silver', 'Dupla personalidade', 'No mesmo dia: um filme com IMDb abaixo de 3 e outro com 8,5 ou mais', 'O pior e o melhor, lado a lado…', dayHas(ks => ks.some(k => (myImdb(k) ?? 99) < 3) && ks.some(k => (myImdb(k) ?? 0) >= 8.5)) ? 1 : 0, 1, '🎭');
-  sec('s_natal', 'bronze', 'Cinema de Natal', 'Assista a um filme no dia 25 de dezembro', 'Uma data especial do calendário…', seenArr.some(([, x]) => (x.date || '').endsWith('-12-25')) ? 1 : 0, 1, '🎄');
-  sec('s_ano', 'bronze', 'Virada de ano', 'Assista a um filme no dia 1º de janeiro', 'Começar o ano com o pé direito…', seenArr.some(([, x]) => (x.date || '').endsWith('-01-01')) ? 1 : 0, 1, '🎆');
-  sec('s_sexta', 'silver', 'Sexta-feira 13', 'Assista a um filme de terror numa sexta-feira 13', 'Um dia de azar para uma sessão de arrepios…', seenArr.some(([k, x]) => { const d = x.date && new Date(x.date + 'T12:00:00'); return d && d.getDay() === 5 && d.getDate() === 13 && ST.items[k]?.genres?.includes(27); }) ? 1 : 0, 1, '🔪');
-  sec('s_fiel', 'bronze', 'Fiel ao CinemaStation', 'Abra o app 7 dias seguidos', 'A constância é uma virtude…', longestStreak(ST.opens || []), 7, '📆');
-  sec('s_destino', 'bronze', 'Deixe com o destino', 'Use a Noite de Cinema para sortear um filme', 'Às vezes é melhor não escolher…', st.nights || 0, 1, '🎲');
-  sec('s_roleta', 'silver', 'Roleta viciada', 'Faça 10 sorteios na Noite de Cinema', 'Só mais uma rodada…', st.nights || 0, 10, '🎰');
-  sec('s_cega', 'gold', 'Confiança cega', 'Assista a 5 filmes que a Noite de Cinema sorteou', 'Aceitar o que o destino manda…', Object.keys(st.picked || {}).filter(k => ST.seen[k]).length, 5, '🙈');
-  sec('s_nippon', 'silver', 'Viajante do Japão', 'Assista a animes de 4 décadas diferentes', 'Décadas de animação japonesa…', new Set(animes.filter(i => i.year).map(i => Math.floor(i.year / 10))).size, 4, '🗾');
-  sec('s_revisor', 'bronze', 'Revisor', 'Abra a sua Retrospectiva', 'Olhar para trás…', st.retro || 0, 1, '📊');
+  sec('s_coruja', 'bronze', 'Coruja', 'Termine ou marque um filme entre meia-noite e 5h da manhã', 'Algo que só acontece depois da meia-noite…', seenArr.some(([, x]) => { const h = hourOf(x); return h >= 0 && h < 5; }) ? 1 : 0, 1, '');
+  sec('s_coracao', 'silver', 'Coração mole', 'Dê 5★ a 10 filmes', 'Generosidade tem limite?', seenArr.filter(([, x]) => x.rating === 5).length, 10, '');
+  sec('s_pedra', 'gold', 'Coração de pedra', 'Dê 1★ ou menos a um filme com IMDb 8 ou mais', 'Nem os queridinhos da crítica escapam…', seenArr.filter(([k, x]) => x.rating != null && x.rating <= 1 && (myImdb(k) ?? 0) >= 8).length, 1, '');
+  sec('s_cartaz', 'bronze', 'Em cartaz', `Assista 5 filmes lançados em ${yearNow}`, 'Estar em dia com o presente…', items.filter(i => i.year === yearNow).length, 5, '');
+  sec('s_arqueologo', 'silver', 'Arqueólogo', 'Assista 3 filmes de antes de 1940', 'Escavando o passado do cinema…', items.filter(i => i.year && i.year < 1940).length, 3, '');
+  sec('s_mudo', 'gold', 'Era do cinema mudo', 'Assista a um filme de antes de 1930', 'Sem som, só imagem…', items.filter(i => i.year && i.year < 1930).length, 1, '');
+  sec('s_perdido', 'gold', 'Dia perdido', 'Assista 8 horas ou mais de filmes no mesmo dia', 'Um dia inteiro sem ver a luz do sol…', Math.floor(Math.max(0, ...Object.values(minsByDay)) / 60), 8, '');
+  sec('s_dupla', 'silver', 'Dupla personalidade', 'No mesmo dia: um filme com IMDb abaixo de 3 e outro com 8,5 ou mais', 'O pior e o melhor, lado a lado…', dayHas(ks => ks.some(k => (myImdb(k) ?? 99) < 3) && ks.some(k => (myImdb(k) ?? 0) >= 8.5)) ? 1 : 0, 1, '');
+  sec('s_natal', 'bronze', 'Cinema de Natal', 'Assista a um filme no dia 25 de dezembro', 'Uma data especial do calendário…', seenArr.some(([, x]) => (x.date || '').endsWith('-12-25')) ? 1 : 0, 1, '');
+  sec('s_ano', 'bronze', 'Virada de ano', 'Assista a um filme no dia 1º de janeiro', 'Começar o ano com o pé direito…', seenArr.some(([, x]) => (x.date || '').endsWith('-01-01')) ? 1 : 0, 1, '');
+  sec('s_sexta', 'silver', 'Sexta-feira 13', 'Assista a um filme de terror numa sexta-feira 13', 'Um dia de azar para uma sessão de arrepios…', seenArr.some(([k, x]) => { const d = x.date && new Date(x.date + 'T12:00:00'); return d && d.getDay() === 5 && d.getDate() === 13 && ST.items[k]?.genres?.includes(27); }) ? 1 : 0, 1, '');
+  sec('s_fiel', 'bronze', 'Fiel ao CinemaStation', 'Abra o app 7 dias seguidos', 'A constância é uma virtude…', longestStreak(ST.opens || []), 7, '');
+  sec('s_destino', 'bronze', 'Deixe com o destino', 'Use a Noite de Cinema para sortear um filme', 'Às vezes é melhor não escolher…', st.nights || 0, 1, '');
+  sec('s_roleta', 'silver', 'Roleta viciada', 'Faça 10 sorteios na Noite de Cinema', 'Só mais uma rodada…', st.nights || 0, 10, '');
+  sec('s_cega', 'gold', 'Confiança cega', 'Assista a 5 filmes que a Noite de Cinema sorteou', 'Aceitar o que o destino manda…', Object.keys(st.picked || {}).filter(k => ST.seen[k]).length, 5, '');
+  sec('s_nippon', 'silver', 'Viajante do Japão', 'Assista a animes de 4 décadas diferentes', 'Décadas de animação japonesa…', new Set(animes.filter(i => i.year).map(i => Math.floor(i.year / 10))).size, 4, '');
+  sec('s_revisor', 'bronze', 'Revisor', 'Abra a sua Retrospectiva', 'Olhar para trás…', st.retro || 0, 1, '');
   // extras
   const rated = Object.values(ST.seen).filter(x => x.rating).length;
-  ladder('extras', 'notas', 'Notas dadas', '⭐', 'notas', rated, [[25, 'Crítico de plantão', 'bronze'], [100, 'Voz da crítica', 'silver'], [250, 'Crítico respeitado', 'gold'], [500, 'Mestre da crítica', 'platinum']], g => `Dê nota a ${g} filmes`);
-  ladder('extras', 'ingressos', 'Ingressos', '🎟️', 'ingressos', ST.tickets.length, [[10, 'Colecionador de ingressos', 'bronze'], [25, 'Álbum de ingressos', 'silver'], [50, 'Museu do cinema', 'gold'], [100, 'Bilheteria completa', 'platinum']], g => `Junte ${g} ingressos (termine filmes pelo app)`);
-  ladder('extras', 'capas', 'Capas editadas', '🖌️', 'capas', Object.keys(ST.covers).length, [[5, 'Designer de capas', 'bronze'], [15, 'Curador visual', 'silver'], [40, 'Diretor de arte', 'gold']], g => `Edite ${g} capas`);
-  ladder('extras', 'lista', 'Minha lista', '📋', 'títulos', ST.list.length, [[20, 'Planejador de sessões', 'bronze'], [50, 'Lista infinita', 'silver'], [100, 'Acumulador', 'gold']], g => `Tenha ${g} títulos na Minha lista`);
-  ladder('extras', 'plat', 'Colecionador de platinas', '👑', 'platinas', T.filter(t => t.got && t.tier === 'platinum').length, [[1, 'Primeira platina', 'bronze'], [3, 'Três platinas', 'silver'], [6, 'Seis platinas', 'gold'], [10, 'Colecionador de platinas', 'platinum']], g => `Conquiste ${g} troféus de platina`);
+  ladder('extras', 'notas', 'Notas dadas', '', 'notas', rated, [[25, 'Crítico de plantão', 'bronze'], [100, 'Voz da crítica', 'silver'], [250, 'Crítico respeitado', 'gold'], [500, 'Mestre da crítica', 'platinum']], g => `Dê nota a ${g} filmes`);
+  ladder('extras', 'ingressos', 'Ingressos', '', 'ingressos', ST.tickets.length, [[10, 'Colecionador de ingressos', 'bronze'], [25, 'Álbum de ingressos', 'silver'], [50, 'Museu do cinema', 'gold'], [100, 'Bilheteria completa', 'platinum']], g => `Junte ${g} ingressos (termine filmes pelo app)`);
+  ladder('extras', 'capas', 'Capas editadas', '', 'capas', Object.keys(ST.covers).length, [[5, 'Designer de capas', 'bronze'], [15, 'Curador visual', 'silver'], [40, 'Diretor de arte', 'gold']], g => `Edite ${g} capas`);
+  ladder('extras', 'lista', 'Minha lista', '', 'títulos', ST.list.length, [[20, 'Planejador de sessões', 'bronze'], [50, 'Lista infinita', 'silver'], [100, 'Acumulador', 'gold']], g => `Tenha ${g} títulos na Minha lista`);
+  ladder('extras', 'plat', 'Colecionador de platinas', '', 'platinas', T.filter(t => t.got && t.tier === 'platinum').length, [[1, 'Primeira platina', 'bronze'], [3, 'Três platinas', 'silver'], [6, 'Seis platinas', 'gold'], [10, 'Colecionador de platinas', 'platinum']], g => `Conquiste ${g} troféus de platina`);
   return T;
 }
 function evalTrophies(silent) {
@@ -792,10 +1223,11 @@ function trophyPopup(t) {
 function openSaga(k) {
   const sg = ST.sagas[k]; if (!sg) return; const m = $('#modal'); m.classList.remove('hidden'); m.innerHTML = ''; m.onclick = e => { if (e.target === m) closeModal(); };
   const pk = p => p.key || 'm:' + p.id, mk = p => card({ key: pk(p), type: pk(p).startsWith('t:') ? 'tv' : 'movie', id: p.id, title: p.title, year: p.year, poster: p.poster, backdrop: '', overview: '', vote: 0, genres: [], anime: k === '__animetop' });
-  const miss = sg.parts.filter(p => !ST.seen[pk(p)]), have = sg.parts.filter(p => ST.seen[pk(p)]);
-  const gm = el('div', { class: 'grid', style: 'padding:0' }), gh = el('div', { class: 'grid', style: 'padding:0' }); miss.forEach(p => gm.append(mk(p))); have.forEach(p => gh.append(mk(p)));
-  m.append(el('div', { class: 'mbox' }, el('button', { class: 'mclose', onclick: closeModal }, '✕'), el('div', { class: 'cedit' }, el('h2', {}, `🎬 Platina · ${sg.name}`), el('div', { style: 'color:var(--mut);margin-bottom:6px' }, `${have.length} de ${sg.parts.length} filmes${miss.length ? ` — faltam ${miss.length} para a platina` : ' — PLATINA conquistada! 🏆'}`),
-    miss.length ? el('div', {}, el('h3', { style: 'margin:18px 0 10px' }, `Faltam (${miss.length})`), gm) : null, have.length ? el('div', {}, el('h3', { style: 'margin:22px 0 10px' }, `Já assistidos (${have.length})`), gh) : null)));
+  const have = sg.parts.filter(p => ST.seen[pk(p)]).length, left = sg.parts.length - have, next = sg.parts.find(p => !ST.seen[pk(p)]);
+  const ranking = k.startsWith('__');   // listas de "top" não têm ordem de história
+  const g = el('div', { class: 'grid', style: 'padding:0' }, sg.parts.map((p, i) => el('div', { class: 'sgitem' + (ST.seen[pk(p)] ? ' seen' : p === next && !ranking ? ' now' : '') }, mk(p),
+    el('b', {}, `${i + 1}. ${p.title}`), el('small', {}, ST.seen[pk(p)] ? '✓ Assistido' : p === next && !ranking ? '▶ Assista este agora' : p.year ? String(p.year) : ''))));
+  m.append(el('div', { class: 'mbox' }, el('button', { class: 'mclose', onclick: closeModal }, '✕'), el('div', { class: 'cedit' }, el('h2', {}, `Platina · ${sg.name}`), el('div', { style: 'color:var(--mut);margin-bottom:18px' }, `${have} de ${sg.parts.length} filmes${left ? ` — faltam ${left} para a platina` : ' — PLATINA conquistada! '}${ranking ? '' : ' · em ordem de lançamento'}`), g)));
 }
 function trophyCard(t) {
   return el('div', { class: `trophy ${t.tier}${t.got ? ' got' : ''}${t.saga || t.match ? ' saga' : ''}`, onclick: () => (t.saga ? openSaga(t.saga) : t.match && openMatch(t)) },
@@ -813,7 +1245,7 @@ function ladderEl(g) {
   const its = g.items.slice().sort((a, b) => a.goal - b.goal), top = its[its.length - 1], cur = Math.max(...its.map(i => i.cur)), next = its.find(i => !i.got), done = !next;
   const unit = top.unit ? ' ' + top.unit : '';
   return el('div', { class: 'lad' + (done ? ' done' : ''), onclick: () => openLadder(g) },
-    el('div', { class: 'lhead' }, el('div', { class: 'licon' }, g.icon), el('div', {}, el('b', {}, g.name), el('small', {}, done ? 'Coleção completa ✨' : next.desc))),
+    el('div', { class: 'lhead' }, el('div', { class: 'licon' }, iconEl((next || top).tier, '', 34)), el('div', {}, el('b', {}, g.name), el('small', {}, done ? 'Coleção completa ' : next.desc))),
     el('div', { class: 'lbar' }, el('i', { style: `width:${done ? 100 : Math.min(100, cur / next.goal * 100)}%` })),
     done ? null : el('div', { class: 'lmiss' }, el('b', {}, `${next.goal - cur === 1 ? 'Falta' : 'Faltam'} ${next.goal - cur}${next.goal - cur === 1 ? unit.replace(/s$/, '').replace('filme', 'filme') : unit}`), ` para ${next.name.replace(/^Platina · /, '')} · ${cur}/${next.goal}`),
     el('div', { class: 'lpips' }, ...its.map(i => el('div', { class: `pip ${i.tier}${i.got ? ' got' : ''}`, title: `${i.name} — ${i.desc}` }, iconEl(i.tier, ''), i.goal))));
@@ -828,7 +1260,7 @@ async function openLadder(g) {
   const have = top.match ? Object.keys(ST.seen).map(k => ST.items[k]).filter(i => i && top.match(i, i.key)).sort((a, b) => (ST.imdb[a.key] ?? 99) - (ST.imdb[b.key] ?? 99)) : [];
   have.slice(0, 24).forEach(i => mine.append(card(i)));
   const sp = suggestParams(g), sugBox = el('div', {});
-  m.append(el('div', { class: 'mbox' }, el('button', { class: 'mclose', onclick: closeModal }, '✕'), el('div', { class: 'cedit' }, el('h2', {}, `${g.icon} ${g.name}`), el('div', { style: 'color:var(--mut)' }, `Você tem ${cur}. Veja abaixo o que falta para cada nível.`), lines,
+  m.append(el('div', { class: 'mbox' }, el('button', { class: 'mclose', onclick: closeModal }, '✕'), el('div', { class: 'cedit' }, el('h2', {}, g.name), el('div', { style: 'color:var(--mut)' }, `Você tem ${cur}. Veja abaixo o que falta para cada nível.`), lines,
     have.length ? el('div', {}, el('h3', { style: 'margin:20px 0 10px' }, `Seus filmes que já contam (${have.length})`), mine) : null, sugBox)));
   if (sp) {
     sugBox.append(el('h3', { style: 'margin:22px 0 4px' }, 'Sugestões para avançar'), el('div', { style: 'color:var(--mut);font-size:13px;margin-bottom:10px' }, g.id === 'sofredor' || g.id === 'martir' || g.id === 'trash' ? 'Filmes populares e mal avaliados que você ainda não marcou (ordenados pela nota do TMDB; o IMDb pode variar).' : 'Filmes que você ainda não marcou como vistos.'), sug);
@@ -839,18 +1271,18 @@ async function openLadder(g) {
 }
 function serieTile(t) {
   const it = ST.items[t.skey];
-  return el('div', { class: 'stile' + (t.got ? ' plat' : t.cur ? '' : ' dim'), style: it ? `background-image:url("${posterSrc(it)}")` : '', onclick: () => it && openDetails(it) }, t.got ? el('div', { class: 'pbadge' }, '🏆') : null,
+  return el('div', { class: 'stile' + (t.got ? ' plat' : t.cur ? '' : ' dim'), style: it ? `background-image:url("${posterSrc(it)}")` : '', onclick: () => it && openDetails(it) }, t.got ? el('div', { class: 'pbadge' }, icon('trophy')) : null,
     el('div', { class: 'sinfo' }, el('b', {}, it?.title || '?'), el('div', { class: 'lbar' }, el('i', { style: `width:${t.cur / t.goal * 100}%` })), el('div', { style: 'margin-top:4px;color:#ccc' }, `${t.cur}/${t.goal} episódios`)));
 }
 function sagaTile(t) {
   const sg = ST.sagas[t.saga], full = t.got, poster = sg.parts.find(p => p.poster)?.poster;
-  return el('div', { class: 'stile' + (full ? ' plat' : t.cur ? '' : ' dim'), style: poster ? `background-image:url("${IMG(poster, 'w342')}")` : '', onclick: () => openSaga(t.saga) }, full ? el('div', { class: 'pbadge' }, '🏆') : null,
+  return el('div', { class: 'stile' + (full ? ' plat' : t.cur ? '' : ' dim'), style: poster ? `background-image:url("${IMG(poster, 'w342')}")` : '', onclick: () => openSaga(t.saga) }, full ? el('div', { class: 'pbadge' }, icon('trophy')) : null,
     el('div', { class: 'sinfo' }, el('b', {}, sg.name), el('div', { class: 'lbar' }, el('i', { style: `width:${t.cur / t.goal * 100}%` })), el('div', { style: 'margin-top:4px;color:#ccc' }, `${t.cur}/${t.goal} filmes`)));
 }
 function pageTrophies(tab = 'all') {
   main.innerHTML = ''; const ts = evalTrophies(true), got = ts.filter(t => t.got);
   const pts = got.reduce((a, t) => a + TIER[t.tier].pts, 0), lvl = 1 + Math.floor(pts / 300), cnt = tr => got.filter(t => t.tier === tr).length;
-  const tabs = [['all', 'Destaques'], ['marcos', 'Marcos'], ['gênero', 'Gêneros'], ['tempo', 'Décadas'], ['saga', 'Sagas'], ['serie', 'Séries'], ['anime', 'Animes'], ['imdb', 'Nota IMDb'], ['extras', 'Extras'], ['secreto', '🔒 Secretos']];
+  const tabs = [['all', 'Destaques'], ['marcos', 'Marcos'], ['gênero', 'Gêneros'], ['tempo', 'Décadas'], ['saga', 'Sagas'], ['serie', 'Séries'], ['anime', 'Animes'], ['imdb', 'Nota IMDb'], ['extras', 'Extras'], ['secreto', 'Secretos']];
   const sect = (title, child) => el('div', { class: 'sect2' }, el('h2', {}, title), child);
   const groupsOf = cat => { const m = new Map(); ts.filter(t => t.cat === cat).forEach(t => { if (!m.has(t.grp)) m.set(t.grp, { id: t.grp, name: t.gname, icon: t.gicon, items: [] }); m.get(t.grp).items.push(t); }); return [...m.values()]; };
   const body = el('div', {});
@@ -870,32 +1302,53 @@ function pageTrophies(tab = 'all') {
     const tiles = ts.filter(t => t.cat === 'anime' && t.saga);
     body.append(el('div', { class: 'lgrid' }, ...[...m.values()].map(ladderEl)), ...(tiles.length ? [sect('Platina dos animes mais bem avaliados', el('div', { class: 'stiles' }, ...tiles.map(sagaTile)))] : []));
   } else if (tab === 'saga') {
-    const sg = ts.filter(t => t.cat === 'saga').sort((a, b) => (b.got ? 1 : 0) - (a.got ? 1 : 0) || b.cur / b.goal - a.cur / a.goal), started = sg.filter(t => t.cur > 0), rest = sg.filter(t => t.cur === 0), more = el('div', { class: 'stiles hidden' }, ...rest.map(sagaTile));
-    body.append(...[sect('Platine as franquias', el('div', { class: 'stiles' }, ...started.map(sagaTile))), rest.length ? el('div', { style: 'padding:0 4vw 30px' }, el('button', { onclick: e => { more.classList.toggle('hidden'); e.target.textContent = more.classList.contains('hidden') ? `Mostrar ${rest.length} sagas não iniciadas` : 'Ocultar sagas não iniciadas'; } }, `Mostrar ${rest.length} sagas não iniciadas`), more) : null].filter(Boolean));
+    const sg = ts.filter(t => t.cat === 'saga').sort((a, b) => (a.goal - a.cur) - (b.goal - b.cur) || String(ST.sagas[a.saga].name).localeCompare(ST.sagas[b.saga].name));
+    const box = el('div', {});
+    const draw = q => {
+      box.innerHTML = '';
+      const f = sg.filter(t => ST.sagas[t.saga].name.toLowerCase().includes(q.toLowerCase()));
+      for (const [title, list] of [['Falta só 1', f.filter(t => !t.got && t.cur > 0 && t.goal - t.cur === 1)], ['Continuando', f.filter(t => !t.got && t.cur > 0 && t.goal - t.cur > 1)], ['Completas', f.filter(t => t.got)], ['Explorar', f.filter(t => !t.got && !t.cur)]])
+        if (list.length) box.append(sect(`${title} (${list.length})`, el('div', { class: 'stiles' }, ...list.map(sagaTile))));
+    };
+    const search = el('input', { type: 'search', placeholder: 'Buscar saga…', style: 'margin:0 4vw 16px;padding:10px 14px;width:320px;border-radius:10px' });
+    search.oninput = () => draw(search.value); draw('');
+    body.append(search, box);
     if (!sg.length) body.append(el('div', { class: 'empty' }, 'As sagas aparecem aqui quando o app terminar de carregar (precisa de internet).'));
   } else {
     const gs = groupsOf(tab); if (!['marcos', 'extras'].includes(tab)) gs.sort((a, b) => Math.max(...b.items.map(i => i.cur / i.goal)) - Math.max(...a.items.map(i => i.cur / i.goal)));
     { const rn = ratingNote(); if (tab === 'imdb' && rn) body.append(rn); }
     body.append(el('div', { class: 'lgrid' }, ...gs.map(ladderEl)));
   }
-  main.append(el('div', { class: 'page fade' }, profileBar('trophies'), el('h1', {}, '🏆 Troféus'), el('div', { class: 'sub' }, `${got.length} de ${ts.length} conquistados`),
+  main.append(el('div', { class: 'page fade' }, profileBar('trophies'), el('h1', {}, 'Troféus'), el('div', { class: 'sub' }, `${got.length} de ${ts.length} conquistados`),
     el('div', { class: 'tlevel' }, el('div', { class: 'lv' }, el('small', {}, 'NÍVEL'), lvl), el('div', { class: 'bar' }, el('div', {}, `${pts} pontos`), el('div', { class: 'track' }, el('i', { style: `width:${(pts % 300) / 3}%` })), el('small', { style: 'color:var(--mut)' }, `${300 - (pts % 300)} pontos para o nível ${lvl + 1}`)),
       el('div', { class: 'tcounts' }, ...['platinum', 'gold', 'silver', 'bronze'].map(tr => el('span', {}, el('div', { class: `trophy ${tr} got`, style: 'padding:0;background:none;border:0' }, iconEl(tr, '', 34)), cnt(tr))))),
     el('div', { class: 'tabsub' }, ...tabs.map(([k, n]) => el('button', { class: tab === k ? 'on' : '', onclick: () => pageTrophies(k) }, n))), body));
 }
 let sagaBusy = false;
 async function loadSagas() {
-  if (sagaBusy) return; sagaBusy = true; let changed = false; const today = new Date().toISOString().slice(0, 10);
+  if (sagaBusy) return; sagaBusy = true; let changed = false;
+  Object.values(ST.sagas).forEach(sg => { const n = sg.name.replace(/\s*[:\-–]\s*$/, ''); if (n !== sg.name) { sg.name = n; changed = true; } }); const today = new Date().toISOString().slice(0, 10);
   try {
     for (const q of SAGAS) {
       if (ST.sagas[q]) continue; const r = await T('/search/collection', { query: q }); if (r.error) break;
-      const c = (r.results || [])[0]; if (!c) { ST.sagas[q] = { name: q, parts: [] }; continue; }
+      const c = (r.results || [])[0]; if (!c || Object.values(ST.sagas).some(x => x.cid === c.id)) { ST.sagas[q] = { name: q, parts: [] }; continue; }
       const d = await T(`/collection/${c.id}`); if (d.error) break;
-      ST.sagas[q] = { name: (d.name || c.name).replace(/\s*-\s*Coleção|\s*Collection|\s*Coleção/i, '').trim(), parts: (d.parts || []).filter(p => p.release_date && p.release_date <= today).sort((a, b) => a.release_date.localeCompare(b.release_date)).map(p => ({ id: p.id, title: p.title, year: +p.release_date.slice(0, 4), poster: p.poster_path || '' })) }; changed = true;
+      ST.sagas[q] = { cid: c.id, name: (d.name || c.name).replace(/\s*-\s*Coleção|\s*Collection|\s*Coleção/i, '').trim(), parts: (d.parts || []).filter(p => p.release_date && p.release_date <= today).sort((a, b) => a.release_date.localeCompare(b.release_date)).map(p => ({ id: p.id, title: p.title, year: +p.release_date.slice(0, 4), poster: p.poster_path || '' })) }; changed = true;
+    }
+    // saga de qualquer filme visto ou da lista entra sozinha
+    ST.sagaOf ||= {};
+    const mine = [...new Set([...Object.keys(ST.seen), ...(ST.list || []).map(x => x?.key || x)])].filter(k => String(k).startsWith('m:') && ST.sagaOf[k] === undefined).slice(0, 150);
+    for (const k of mine) {
+      const mv = await T('/movie/' + String(k).slice(2)); if (mv.error) continue;
+      const c = mv.belongs_to_collection; ST.sagaOf[k] = c?.id || 0; changed = true;
+      const name = c?.name?.replace(/\s*-\s*Coleção|\s*Collection|\s*Coleção|:\s*A Coleção/i, '').trim();
+      if (!c || Object.values(ST.sagas).some(x => x.cid === c.id || x.name === name)) continue;
+      const d = await T(`/collection/${c.id}`); if (d.error) continue;
+      ST.sagas['c' + c.id] = { cid: c.id, name, parts: (d.parts || []).filter(p => p.release_date && p.release_date <= today).sort((a, b) => a.release_date.localeCompare(b.release_date)).map(p => ({ id: p.id, title: p.title, year: +p.release_date.slice(0, 4), poster: p.poster_path || '' })) };
     }
     if (!ST.sagas.__top) { const parts = []; for (let pg = 1; pg <= 3; pg++) { const r = await T('/movie/top_rated', { page: pg }); if (r.error) break; parts.push(...(r.results || []).map(p => ({ id: p.id, title: p.title, year: +(p.release_date || '0').slice(0, 4), poster: p.poster_path || '' }))); } if (parts.length >= 40) { ST.sagas.__top = { name: 'Top 60 mais bem avaliados', parts: parts.slice(0, 60) }; changed = true; } }
   } catch {}
-  sagaBusy = false; if (changed) { save(); evalTrophies(true); }
+  sagaBusy = false; if (changed) { save(); evalTrophies(true); drawHomeSagas(); }
 }
 
 const ratingNote = () => { const total = Object.keys(ST.seen).filter(k => ST.items[k]).length, have = Object.keys(ST.seen).filter(k => k in ST.imdb).length; return have < total ? el('div', { class: 'sub', style: 'margin-top:-8px' }, `Notas e durações carregadas: ${have}/${total} — os troféus de nota IMDb e de horas vão subindo conforme o app busca os dados.`) : null; };
@@ -903,7 +1356,7 @@ function openMatch(t) {
   const m = $('#modal'); m.classList.remove('hidden'); m.innerHTML = ''; m.onclick = e => { if (e.target === m) closeModal(); };
   const items = Object.keys(ST.seen).map(k => ST.items[k]).filter(i => i && t.match(i, i.key)).sort((a, b) => (ST.imdb[a.key] ?? 99) - (ST.imdb[b.key] ?? 99));
   const g = el('div', { class: 'grid', style: 'padding:0' }); items.slice(0, 150).forEach(i => g.append(card(i)));
-  m.append(el('div', { class: 'mbox' }, el('button', { class: 'mclose', onclick: closeModal }, '✕'), el('div', { class: 'cedit' }, el('h2', {}, `${t.icon} ${t.name}`), el('div', { style: 'color:var(--mut);margin-bottom:16px' }, `${t.desc} — ${items.length}/${t.goal}${items.length >= t.goal ? ' ✓ conquistado' : ''}`), items.length ? g : el('div', { class: 'empty', style: 'margin:10px 0' }, 'Nenhum filme seu se encaixa ainda.'))));
+  m.append(el('div', { class: 'mbox' }, el('button', { class: 'mclose', onclick: closeModal }, '✕'), el('div', { class: 'cedit' }, el('h2', {}, t.name), el('div', { style: 'color:var(--mut);margin-bottom:16px' }, `${t.desc} — ${items.length}/${t.goal}${items.length >= t.goal ? ' ✓ conquistado' : ''}`), items.length ? g : el('div', { class: 'empty', style: 'margin:10px 0' }, 'Nenhum filme seu se encaixa ainda.'))));
 }
 // ---- notas do IMDb (via Cinemeta, o catálogo do Stremio) ----
 async function ensureRating(it, notify) {
@@ -982,10 +1435,10 @@ function pageAnime() {
   const withHero = kind => async () => { const items = await feed(kind)(); const h = items.find(i => i.backdrop) || items[0]; if (h && !heroDone) { heroDone = true; buildHero(h, hero); } return items; };
   const E = { showError: true };
   rows.append(
-    row('Continuar assistindo', () => fromLib(Object.entries(ST.progress).filter(([, p]) => p.d && p.t / p.d > 0.02 && p.t / p.d < 0.93).sort((a, b) => b[1].at - a[1].at).map(([k]) => k)).filter(isAnime), { onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }),
+    row('Continuar assistindo', () => fromLib(Object.entries(ST.progress).filter(([, p]) => p.d && p.t / p.d > 0.02 && p.t / p.d < 0.93).sort((a, b) => b[1].at - a[1].at).map(([k]) => k)).filter(isAnime), { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }),
     row('Próximo episódio', async () => (await contSeries()).filter(isAnime), nextRow),
-    row(`🌸 Novos animes da temporada · ${S.name} ${S.year}`, withHero('newSeason'), E), row('📺 Em exibição (recorrentes)', feed('ongoing'), E), row(`⭐ Melhores de ${yr}`, feed('bestYear'), E),
-    row('🏆 Mais bem avaliados da história', feed('topAll'), E), row('🔥 Top em exibição agora', feed('topAiring'), E), row('🎬 Filmes de anime mais bem avaliados', feed('topMovies'), E),
+    row(`Novos animes da temporada · ${S.name} ${S.year}`, withHero('newSeason'), E), row('Em exibição (recorrentes)', feed('ongoing'), E), row(`Melhores de ${yr}`, feed('bestYear'), E),
+    row('Mais bem avaliados da história', feed('topAll'), E), row('Top em exibição agora', feed('topAiring'), E), row('Filmes de anime mais bem avaliados', feed('topMovies'), E),
     row('Minha lista de animes', () => fromLib(ST.list).filter(isAnime)));
   setTimeout(() => { if (!heroDone) hero.remove(); }, 25000);
 }
@@ -1024,26 +1477,26 @@ let RETRO_YR = 'all';
 function pageRetro(yr = 'all') {
   RETRO_YR = yr; main.innerHTML = ''; ST.stats.retro = (ST.stats.retro || 0) + 1; save(); trophyCheck();
   const R = retroStats(yr), allDates = Object.values(ST.seen).map(x => (x.date || '').slice(0, 4)).filter(Boolean), years = [...new Set(allDates)].sort().reverse();
-  const stat = (v, l) => el('div', { class: 'rstat' }, el('b', {}, v), el('span', {}, l)), personRow = p => el('div', { class: 'prow' }, el('div', { class: 'pphoto', style: p.p ? `background-image:url(${IMG(p.p, 'w185')})` : '' }, p.p ? '' : '👤'), el('b', {}, p.n || '?'), el('span', {}, `${p.c} ${p.c === 1 ? 'vez' : 'vezes'}`));
+  const stat = (v, l) => el('div', { class: 'rstat' }, el('b', {}, v), el('span', {}, l)), personRow = p => el('div', { class: 'prow', style: p.id ? 'cursor:pointer' : '', onclick: () => p.id && openPerson(+p.id, p.n || '?') }, el('div', { class: 'pphoto', style: p.p ? `background-image:url(${IMG(p.p, 'w185')})` : '' }, p.p ? '' : (p.n || '?')[0]), el('b', {}, p.n || '?'), el('span', {}, `${p.c} ${p.c === 1 ? 'vez' : 'vezes'}`));
   const timeChart = yr === 'all' ? cols(years.slice().reverse().map(y => [y.slice(2), R.sel.filter(x => (x.v.date || '').startsWith(y)).length])) : cols(['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'].map((l, i) => [l, R.sel.filter(x => +(x.v.date || '').slice(5, 7) === i + 1).length]));
   const posters = arr => el('div', { class: 'minipos' }, ...arr.map(x => card(x.it)));
   const title = x => x ? `${x.it.title} (${R.rt(x)} min)` : '—';
-  main.append(el('div', { class: 'page fade' }, profileBar('retro'), el('h1', {}, '📊 Retrospectiva'), el('div', { class: 'sub' }, yr === 'all' ? 'Toda a sua história no cinema' : `Seu ${yr} em filmes`),
-    el('div', { class: 'tabsub' }, el('button', { class: yr === 'all' ? 'on' : '', onclick: () => pageRetro('all') }, 'Todos os anos'), ...years.map(y => el('button', { class: yr === y ? 'on' : '', onclick: () => pageRetro(y) }, y)), el('button', { class: 'btn red', style: 'padding:6px 16px', onclick: () => saveRetroCard(R, yr) }, '📤 Gerar cartão para compartilhar')),
+  main.append(el('div', { class: 'page fade' }, profileBar('retro'), el('h1', {}, 'Retrospectiva'), el('div', { class: 'sub' }, yr === 'all' ? 'Toda a sua história no cinema' : `Seu ${yr} em filmes`),
+    el('div', { class: 'tabsub' }, el('button', { class: yr === 'all' ? 'on' : '', onclick: () => pageRetro('all') }, 'Todos os anos'), ...years.map(y => el('button', { class: yr === y ? 'on' : '', onclick: () => pageRetro(y) }, y)), el('button', { class: 'btn red', style: 'padding:6px 16px', onclick: () => saveRetroCard(R, yr) }, 'Gerar cartão para compartilhar')),
     R.n ? null : el('div', { class: 'empty' }, 'Nada registrado neste período ainda. Marque filmes como vistos para ver suas estatísticas!'),
-    R.n ? el('div', {}, el('div', { class: 'rpers' }, el('div', { class: 'em' }, '🎬'), el('div', {}, el('b', {}, R.persona), el('span', {}, R.haveBoth ? (Math.abs(R.diff) < 0.5 ? 'Suas notas andam junto com as do IMDb.' : R.diff > 0 ? `Você é mais generoso que o IMDb (+${R.diff.toFixed(1)} em média).` : `Você é mais exigente que o IMDb (${R.diff.toFixed(1)} em média).`) : 'Dê notas aos filmes para ver como você se compara ao IMDb.'))),
+    R.n ? el('div', {}, el('div', { class: 'rpers' }, el('div', {}, el('b', {}, R.persona), el('span', {}, R.haveBoth ? (Math.abs(R.diff) < 0.5 ? 'Suas notas andam junto com as do IMDb.' : R.diff > 0 ? `Você é mais generoso que o IMDb (+${R.diff.toFixed(1)} em média).` : `Você é mais exigente que o IMDb (${R.diff.toFixed(1)} em média).`) : 'Dê notas aos filmes para ver como você se compara ao IMDb.'))),
       el('div', { class: 'rgrid' }, stat(R.n, 'filmes e séries'), stat(R.hours ? R.hours + ' h' : '—', 'de cinema (durações carregadas)'), stat(R.avgMine ? R.avgMine.toFixed(1) + ' ★' : '—', 'sua nota média'), stat(R.avgImdb ? R.avgImdb.toFixed(1) : '—', 'IMDb médio do que você viu'), stat(R.streak + (R.streak === 1 ? ' dia' : ' dias'), 'maior sequência'), stat(R.dayTop ? R.dayTop[1] : '—', R.dayTop ? `filmes em ${R.dayTop[0].split('-').reverse().join('/')}` : 'dia mais intenso')),
       el('div', { class: 'rgrid', style: 'margin-top:14px' }, ...(R.dirs[0] ? [el('div', { class: 'rstat' }, el('b', { style: 'font-size:21px' }, R.dirs[0].n || '?'), el('span', {}, `diretor(a) mais visto(a) · ${R.dirs[0].c} ${R.dirs[0].c === 1 ? 'filme' : 'filmes'}`))] : []), ...(R.acts[0] ? [el('div', { class: 'rstat' }, el('b', { style: 'font-size:21px' }, R.acts[0].n || '?'), el('span', {}, `ator/atriz mais visto(a) · ${R.acts[0].c} ${R.acts[0].c === 1 ? 'título' : 'títulos'}`))] : [])),
       el('div', { class: 'rpanels', style: 'margin-top:14px' },
-        el('div', { class: 'rpanel' }, el('h3', {}, '🎬 Diretores mais vistos'), R.dirs.length ? el('div', { class: 'plist' }, ...R.dirs.map(personRow)) : el('div', { style: 'color:var(--mut)' }, 'Carregando direção e elenco…')),
-        el('div', { class: 'rpanel' }, el('h3', {}, '🌟 Atores e atrizes mais vistos'), R.acts.length ? el('div', { class: 'plist' }, ...R.acts.map(personRow)) : el('div', { style: 'color:var(--mut)' }, 'Carregando direção e elenco…')),
-        R.hi.length ? el('div', { class: 'rpanel' }, el('h3', {}, `🥇 Maior nota que você deu: ★ ${R.maxR}`), posters(R.hi.slice(0, 3)), R.hi.length > 3 ? el('small', { style: 'color:var(--mut)' }, `+${R.hi.length - 3} com a mesma nota`) : null) : null,
-        R.lo.length && R.minR !== R.maxR ? el('div', { class: 'rpanel' }, el('h3', {}, `💔 Menor nota que você deu: ★ ${R.minR}`), posters(R.lo.slice(0, 3)), R.lo.length > 3 ? el('small', { style: 'color:var(--mut)' }, `+${R.lo.length - 3} com a mesma nota`) : null) : null),
+        el('div', { class: 'rpanel' }, el('h3', {}, 'Diretores mais vistos'), R.dirs.length ? el('div', { class: 'plist' }, ...R.dirs.map(personRow)) : el('div', { style: 'color:var(--mut)' }, 'Carregando direção e elenco…')),
+        el('div', { class: 'rpanel' }, el('h3', {}, 'Atores e atrizes mais vistos'), R.acts.length ? el('div', { class: 'plist' }, ...R.acts.map(personRow)) : el('div', { style: 'color:var(--mut)' }, 'Carregando direção e elenco…')),
+        R.hi.length ? el('div', { class: 'rpanel' }, el('h3', {}, `Maior nota que você deu: ★ ${R.maxR}`), posters(R.hi.slice(0, 3)), R.hi.length > 3 ? el('small', { style: 'color:var(--mut)' }, `+${R.hi.length - 3} com a mesma nota`) : null) : null,
+        R.lo.length && R.minR !== R.maxR ? el('div', { class: 'rpanel' }, el('h3', {}, `Menor nota que você deu: ★ ${R.minR}`), posters(R.lo.slice(0, 3)), R.lo.length > 3 ? el('small', { style: 'color:var(--mut)' }, `+${R.lo.length - 3} com a mesma nota`) : null) : null),
       el('div', { class: 'rpanels', style: 'margin-top:14px' }, el('div', { class: 'rpanel' }, el('h3', {}, yr === 'all' ? 'Filmes por ano' : 'Filmes por mês'), timeChart), el('div', { class: 'rpanel' }, el('h3', {}, 'Gêneros favoritos'), bars(R.genres.slice(0, 7))),
         el('div', { class: 'rpanel' }, el('h3', {}, 'Décadas'), bars(R.decades)), el('div', { class: 'rpanel' }, el('h3', {}, 'Suas notas'), cols(R.hist)),
-        el('div', { class: 'rpanel' }, el('h3', {}, 'Curiosidades'), el('div', { style: 'line-height:2;color:#dcdce6' }, `📏 Mais longo: ${title(R.longest)}`, el('br'), `⚡ Mais curto: ${title(R.shortest)}`, el('br'), `🔥 Maior sequência: ${R.streak} dia(s) seguidos`))),
-      R.best.length ? el('div', { class: 'sect2' }, el('h2', {}, '⭐ Seus mais bem avaliados'), el('div', { style: 'padding:0 4vw' }, posters(R.best))) : null,
-      R.worst.length ? el('div', { class: 'sect2' }, el('h2', {}, '😭 Os que mais fizeram você sofrer (pelo IMDb)'), el('div', { style: 'padding:0 4vw' }, posters(R.worst))) : null) : null));
+        el('div', { class: 'rpanel' }, el('h3', {}, 'Curiosidades'), el('div', { style: 'line-height:2;color:#dcdce6' }, `Mais longo: ${title(R.longest)}`, el('br'), `Mais curto: ${title(R.shortest)}`, el('br'), `Maior sequência: ${R.streak} dia(s) seguidos`))),
+      R.best.length ? el('div', { class: 'sect2' }, el('h2', {}, 'Seus mais bem avaliados'), el('div', { style: 'padding:0 4vw' }, posters(R.best))) : null,
+      R.worst.length ? el('div', { class: 'sect2' }, el('h2', {}, 'Os que mais fizeram você sofrer (pelo IMDb)'), el('div', { style: 'padding:0 4vw' }, posters(R.worst))) : null) : null));
 }
 async function saveRetroCard(R, yr) {
   const c = document.createElement('canvas'); c.width = 1080; c.height = 1350; const g = c.getContext('2d');
@@ -1058,7 +1511,7 @@ async function saveRetroCard(R, yr) {
   const imgs = R.best.slice(0, 5).map(x => posterSrc(x.it)).filter(Boolean);
   await Promise.all(imgs.map((u, i) => new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => { try { g.drawImage(im, 70 + i * 196, 1040, 180, 270); } catch {} res(); }; im.onerror = res; im.src = u; })));
   if (!imgs.length) { g.fillStyle = '#9a9aae'; g.font = '28px sans-serif'; g.fillText('Dê notas aos filmes para ter seus favoritos aqui', 70, 1100); }
-  try { await API.saveTicket(c.toDataURL('image/png'), `Retrospectiva ${yr === 'all' ? 'geral' : yr}`); toast('Cartão salvo na pasta Imagens/CinemaStation 📤'); } catch { toast('Não consegui salvar o cartão.'); }
+  try { await API.saveTicket(c.toDataURL('image/png'), `Retrospectiva ${yr === 'all' ? 'geral' : yr}`); toast('Cartão salvo na pasta Imagens/CinemaStation '); } catch { toast('Não consegui salvar o cartão.'); }
 }
 
 // ---------- noite de cinema ----------
@@ -1088,25 +1541,25 @@ async function nightPick(f) {
 function pageNight() {
   const pg = el('div', { class: 'page fade night' }), view = el('div', { class: 'nview' }), track = el('div', { class: 'ntrack' }), out = el('div', {});
   view.append(track); const chip = (label, key, val) => el('button', { class: NIGHT[key] === val ? 'on' : '', onclick: () => { NIGHT[key] = val; pageNight(); } }, label);
-  const btn = el('button', { class: 'nbtn', onclick: () => roll() }, '🎲  SORTEAR');
+  const btn = el('button', { class: 'nbtn', onclick: () => roll() }, 'SORTEAR');
   const total = fromLib(ST.list).filter(i => !ST.seen[i.key]).length;
-  pg.append(el('div', { class: 'tabsub' }, el('button', { onclick: () => go('list') }, '← Voltar para Minha lista')), el('h1', {}, '🎲 Noite de Cinema'), el('div', { class: 'sub' }, total ? `O destino escolhe um filme da sua watchlist (${total} esperando)` : 'Sua watchlist está vazia: o destino escolhe um filme com nota acima de 8 que você ainda não viu'),
+  pg.append(el('div', { class: 'tabsub' }, el('button', { onclick: () => go('list') }, '← Voltar para Minha lista')), el('h1', {}, 'Noite de Cinema'), el('div', { class: 'sub' }, total ? `O destino escolhe um filme da sua watchlist (${total} esperando)` : 'Sua watchlist está vazia: o destino escolhe um filme com nota acima de 8 que você ainda não viu'),
     el('div', { class: 'nfilters' }, el('span', {}, 'Tempo:'), chip('Qualquer', 'maxMin', 0), chip('Até 100 min', 'maxMin', 100), chip('Até 130 min', 'maxMin', 130), el('span', { style: 'margin-left:14px' }, 'Gênero:'), chip('Qualquer', 'genre', 0), ...[[35, 'Comédia'], [28, 'Ação'], [18, 'Drama'], [27, 'Terror'], [878, 'Ficção'], [53, 'Suspense'], [16, 'Animação']].map(([id, n]) => chip(n, 'genre', id))), view, btn, out);
   main.innerHTML = ''; main.append(pg);
   async function roll() {
-    if (nightBusy) return; nightBusy = true; btn.disabled = true; out.innerHTML = ''; btn.textContent = '🎲  Sorteando…';
+    if (nightBusy) return; nightBusy = true; btn.disabled = true; out.innerHTML = ''; btn.textContent = 'Sorteando…';
     const r = await nightPick(NIGHT);
-    if (r.empty) { nightBusy = false; btn.disabled = false; btn.textContent = '🎲  SORTEAR'; return out.append(el('div', { class: 'empty' }, r.why ? 'Nenhum filme encontrado com esses filtros. Tente outro tempo ou gênero.' : r.src === 'list' ? 'Nada na sua lista combina com esse gênero.' : r.err ? 'Não consegui buscar sugestões agora (sem conexão com o TMDB?).' : 'Você já viu todas as sugestões desse filtro! Tente outro gênero.')); }
+    if (r.empty) { nightBusy = false; btn.disabled = false; btn.textContent = 'SORTEAR'; return out.append(el('div', { class: 'empty' }, r.why ? 'Nenhum filme encontrado com esses filtros. Tente outro tempo ou gênero.' : r.src === 'list' ? 'Nada na sua lista combina com esse gênero.' : r.err ? 'Não consegui buscar sugestões agora (sem conexão com o TMDB?).' : 'Você já viu todas as sugestões desse filtro! Tente outro gênero.')); }
     const pool = r.pool, WIN = 30, strip = Array.from({ length: 36 }, (_, i) => (i === WIN ? r.it : pool[Math.floor(Math.random() * pool.length)]));
     track.style.transition = 'none'; track.style.transform = 'translateX(0)'; track.innerHTML = ''; strip.forEach(i => { const c = el('div', { class: 'ncard' }); const tmp = el('div'); paint(tmp, i); c.style.backgroundImage = tmp.style.backgroundImage; if (tmp.classList.contains('ph')) { c.classList.add('ph'); c.textContent = i.title; } track.append(c); });
     void track.offsetWidth; const target = WIN * 160 - (view.clientWidth / 2 - 75); track.style.transition = 'transform 4.6s cubic-bezier(.12,.75,.12,1)'; track.style.transform = `translateX(${-target}px)`;
     ST.stats.nights = (ST.stats.nights || 0) + 1; ST.stats.picked[r.it.key] = Date.now(); keep(r.it); save();
-    setTimeout(() => { reveal(r); nightBusy = false; btn.disabled = false; btn.textContent = '🎲  SORTEAR DE NOVO'; trophyCheck(); }, 4900);
+    setTimeout(() => { reveal(r); nightBusy = false; btn.disabled = false; btn.textContent = 'SORTEAR DE NOVO'; trophyCheck(); }, 4900);
   }
   async function reveal(r) {
     const it = r.it, d = await T(`/movie/${it.id}`), imdb = ST.imdb[it.key], rt = ST.rt[it.key] || d.runtime;
     const big = el('div', { class: 'big' }); paint(big, it); big.style.backgroundImage = big.style.backgroundImage || '';
-    out.innerHTML = ''; out.append(el('div', { class: 'nresult' }, big, el('div', { class: 'ninfo' }, el('span', { class: 'src' }, r.src === 'list' ? '📋 Da sua watchlist' : '⭐ Sugestão com nota acima de 8 (você ainda não viu)'), titleEl(it),
+    out.innerHTML = ''; out.append(el('div', { class: 'nresult' }, big, el('div', { class: 'ninfo' }, el('span', { class: 'src' }, r.src === 'list' ? 'Da sua watchlist' : 'Sugestão com nota acima de 8 (você ainda não viu)'), titleEl(it),
       el('div', { class: 'meta', style: 'margin-top:8px' }, it.year ? el('span', {}, it.year) : null, imdb != null ? el('span', { style: 'color:#f5c518;font-weight:700' }, 'IMDb ' + imdb.toFixed(1)) : el('span', { class: 'nota' }, '★ ' + (d.vote_average || it.vote || 0).toFixed(1)), rt ? el('span', {}, rt + ' min') : null, ...(d.genres || []).slice(0, 3).map(g => el('span', { class: 'tag' }, g.name))),
       el('p', {}, d.overview || it.overview || 'Sem sinopse.'),
       el('div', { class: 'acts' }, el('button', { class: 'btn white', onclick: () => play(it) }, '▶  Assistir agora'), el('button', { class: 'btn ghost', onclick: () => openDetails(it) }, 'ⓘ Detalhes'), el('button', { class: 'btn ghost', onclick: () => { SKIP.add(it.key); roll(); } }, '↻ Não quero esse'), el('button', { class: 'btn ghost', onclick: () => { if (!ST.seen[it.key]) toggleSeen(it); SKIP.add(it.key); roll(); } }, '✓ Já vi, sortear outro')))));
@@ -1115,7 +1568,7 @@ function pageNight() {
 
 // ---------- Modo TV: navegação por setas / controle / gamepad ----------
 let TV = false, tvIdleT = 0;
-const TV_SEL = 'button:not([disabled]), a[data-page], input, select, textarea, .card, .pcard, .ep, .item, .stile, .lad, .opt, .ncard, .trophy.saga';
+const TV_SEL = 'button:not([disabled]), a[data-page], input, select, textarea, .card, .pcard, .ep, .item, .stile, .lad, .opt, .ncard, .trophy.saga, .wcard';
 const tvVisible = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4 && getComputedStyle(e).visibility !== 'hidden'; };
 function tvRoot() { for (const q of ['.ask', '#modal', '#end', '#player', '#onboard', '#profiles', '#setup']) { const e = document.querySelector(q); if (e && !e.classList.contains('hidden')) return e; } return document.body; }
 const tvCands = () => [...tvRoot().querySelectorAll(TV_SEL)].filter(e => !e.closest('.cover') && !e.closest('.hidden') && tvVisible(e));
@@ -1141,13 +1594,13 @@ function tvBack() {
 }
 function setTV(on, quiet) {
   TV = !!on; localStorage.setItem('tv', TV ? '1' : '0'); document.documentElement.classList.toggle('tv', TV); API.setFullscreen(TV);
-  if (TV) { requestAnimationFrame(gpLoop); setTimeout(() => tvMove('down'), 400); if (!quiet) toast('📺 Modo TV ligado — setas/controle navegam, Enter confirma, Esc volta, F10 desliga'); } else if (!quiet) toast('Modo TV desligado');
+  if (TV) { requestAnimationFrame(gpLoop); setTimeout(() => tvMove('down'), 400); if (!quiet) toast('Modo TV ligado — setas/controle navegam, Enter confirma, Esc volta, F10 desliga'); } else if (!quiet) toast('Modo TV desligado');
 }
 const gpSt = {};
 function gpAct(k) {
   if (['up', 'down', 'left', 'right'].includes(k)) return tvMove(k);
   if (k === 'ok') { const a = document.activeElement; if (a && a !== document.body) a.click(); } else if (k === 'back') tvBack(); else if (k === 'search') $('#sbtn').click();
-  else if (k === 'prev' || k === 'next') { const o = ['home', 'tv', 'movie', 'anime', 'list'], i = o.indexOf(PAGE === 'night' ? 'list' : PAGE); if (ST) go(o[(Math.max(0, i) + (k === 'next' ? 1 : o.length - 1)) % o.length]); }
+  else if (k === 'prev' || k === 'next') { const o = ['home', 'tv', 'movie', 'anime', 'list', 'ai'], i = o.indexOf(PAGE === 'night' ? 'list' : PAGE); if (ST) go(o[(Math.max(0, i) + (k === 'next' ? 1 : o.length - 1)) % o.length]); }
 }
 function gpLoop() {
   if (!TV) return; requestAnimationFrame(gpLoop); const now = performance.now();
@@ -1169,14 +1622,14 @@ addEventListener('mousemove', () => { document.documentElement.classList.remove(
 // ---------- perfis (contas locais) ----------
 let PROFILE = null;
 const EMOJIS = ['🎬', '🍿', '🦊', '🐼', '🦁', '🐙', '🦄', '🐸', '👾', '🤖', '👻', '🎭', '🚀', '🧙', '🦖', '🌟'];
-const avatarEl = (p, extra = '') => el('div', { class: 'avatar ' + extra, style: `background:linear-gradient(135deg,hsl(${hash(p.name + p.id) % 360},60%,38%),hsl(${(hash(p.name + p.id) + 50) % 360},65%,22%))` }, p.avatar, p.hasPin ? el('span', { class: 'lock' }, '🔒') : null);
+const avatarEl = (p, extra = '') => el('div', { class: 'avatar ' + extra, style: `background:linear-gradient(135deg,hsl(${hash(p.name + p.id) % 360},60%,38%),hsl(${(hash(p.name + p.id) + 50) % 360},65%,22%))` }, p.avatar, p.hasPin ? el('span', { class: 'lock' }, icon('lock')) : null);
 const promptText = (msg, password) => new Promise(res => { const i = el('input', { type: password ? 'password' : 'text', maxlength: password ? 6 : 24, style: 'width:100%;margin-bottom:16px;text-align:center', placeholder: password ? 'PIN' : '' }); const d = el('div', { class: 'ask', style: 'z-index:120' }, el('div', { class: 'askbox' }, el('p', {}, msg), i, el('div', { class: 'btns' }, el('button', { class: 'btn red', onclick: () => { d.remove(); res(i.value); } }, 'OK'), el('button', { class: 'btn ghost', onclick: () => { d.remove(); res(null); } }, 'Cancelar')))); i.addEventListener('keydown', e => e.key === 'Enter' && (d.remove(), res(i.value))); document.body.append(d); i.focus(); });
 async function showProfiles() {
   const P = $('#profiles'); P.classList.remove('hidden'); P.innerHTML = ''; const r = await API.profiles();
   if (!r.profiles.length) return profileForm('first');
   const grid = el('div', { class: 'pgrid' }, ...r.profiles.map(p => el('div', { class: 'pcard', onclick: () => pickProfile(p) }, avatarEl(p), el('span', {}, p.name))), el('div', { class: 'pcard', onclick: () => profileForm('new') }, el('div', { class: 'avatar plus' }, '＋'), el('span', {}, 'Novo perfil')));
   P.append(el('div', { class: 'pwrap' }, el('h1', {}, 'Quem está assistindo?'), el('div', { class: 'lead2' }, 'Cada perfil tem os próprios filmes vistos, notas, troféus e conta do Stremio.'), grid,
-    el('button', { class: 'btn ghost', onclick: async () => { const x = await API.importProfile(); if (x?.error) toast(x.error); else if (x) { toast('Perfil importado'); showProfiles(); } } }, '📥 Importar perfil de um arquivo')));
+    el('button', { class: 'btn ghost', onclick: async () => { const x = await API.importProfile(); if (x?.error) toast(x.error); else if (x) { toast('Perfil importado'); showProfiles(); } } }, 'Importar perfil de um arquivo')));
 }
 async function pickProfile(p) {
   let pin = ''; if (p.hasPin) { pin = await promptText(`PIN de ${p.name}`, true); if (pin === null) return; }
@@ -1221,26 +1674,29 @@ async function settingsModal() {
   const info = await API.configInfo(), st = await API.stremioStatus(), up = await API.updaterStatus(), key = el('input', { placeholder: 'cole aqui a chave do TMDB', style: 'flex:1' });
   const h = t => el('h3', { style: 'margin:24px 0 4px' }, t), note = t => el('div', { style: 'color:var(--mut);font-size:13px;line-height:1.5' }, t);
   const adv = el('div', { class: 'hidden' },
-    h('Stremio'), note(`O player roda dentro do app. Para torrents e vídeos que precisam de conversão, o app usa o servidor local do Stremio (inicia sozinho em segundo plano se o Stremio estiver instalado). Servidor agora: ${st.server ? '✅ ativo' : '— parado'}.`),
-    el('div', { class: 'crow' }, el('button', { onclick: async () => { toast('Iniciando…'); const r = await API.stremioStart(); toast(r.ok ? 'Servidor do Stremio ativo ✅' : r.how === 'notfound' ? 'Stremio não encontrado neste PC.' : 'Não consegui iniciar o servidor.'); } }, '⚡ Iniciar servidor do Stremio'), el('button', { onclick: () => API.openApp('stremio://') }, 'Abrir o app do Stremio')),
+    h('Stremio'), note(`O player roda dentro do app. Para torrents e vídeos que precisam de conversão, o app usa o servidor local do Stremio (inicia sozinho em segundo plano se o Stremio estiver instalado). Servidor agora: ${st.server ? 'ativo' : '— parado'}.`),
+    el('div', { class: 'crow' }, el('button', { onclick: async () => { toast('Iniciando…'); const r = await API.stremioStart(); toast(r.ok ? 'Servidor do Stremio ativo ' : r.how === 'notfound' ? 'Stremio não encontrado neste PC.' : 'Não consegui iniciar o servidor.'); } }, 'Iniciar servidor do Stremio'), el('button', { onclick: () => API.openApp('stremio://') }, 'Abrir o app do Stremio')),
+    h('Compatibilidade de vídeo'), note('Se muitos vídeos dão "não suportado", ligue esta opção: o app deixa de tentar tocar HEVC (H.265) por conta própria e o servidor do Stremio converte o vídeo. Vale depois de reiniciar o app.'),
+    el('div', { class: 'crow' }, el('button', { onclick: async e => { const on = !(await API.configInfo()).noHevc; await API.setNoHevc?.(on); e.target.textContent = 'Conversão de HEVC no servidor: ' + (on ? 'LIGADA' : 'desligada'); toast(on ? 'Ligada. Reinicie o CinemaStation para valer.' : 'Desligada. Reinicie o CinemaStation para valer.'); } }, 'Conversão de HEVC no servidor: ' + (info.noHevc ? 'LIGADA' : 'desligada'))),
+    el('div', { class: 'crow' }, el('button', { onclick: e => { const on = localStorage.getItem('cs:autoInternal') === '0'; localStorage.setItem('cs:autoInternal', on ? '1' : '0'); e.target.textContent = 'Converter e tocar dentro do app automaticamente: ' + (on ? 'LIGADO' : 'desligado'); } }, 'Converter e tocar dentro do app automaticamente: ' + (localStorage.getItem('cs:autoInternal') === '0' ? 'desligado' : 'LIGADO'))),
     h('Atualizações'), note(`Versão instalada: ${up.version}. ${up.url ? (up.fromFile ? 'Endereço definido pelo config.json.' : 'Endereço configurado.') : 'Sem endereço configurado.'}`),
     up.fromFile ? null : el('div', { class: 'crow' }, (() => { const u = el('input', { placeholder: 'https://raw.githubusercontent.com/USUARIO/REPO/main', style: 'flex:1' }); u.value = up.url || ''; u.id = 'upurl'; return u; })(), el('button', { onclick: async () => { await API.updaterSetUrl($('#upurl').value); toast('Endereço salvo'); } }, 'Salvar')),
-    el('div', { class: 'crow' }, el('button', { onclick: async () => { toast('Verificando…'); const r = await API.updaterCheck(); toast({ nourl: 'Nenhum endereço de atualização configurado.', badurl: 'O endereço precisa começar com https://', uptodate: 'Você já está na versão mais recente ✅', ready: `Atualização ${r.version} baixada. Reinicie para aplicar.`, needshell: 'Esta atualização exige baixar o programa de novo.', error: 'Não consegui verificar: ' + (r.error || '') }[r.status] || 'Pronto'); } }, '🔄 Verificar atualizações agora')),
+    el('div', { class: 'crow' }, el('button', { onclick: async () => { toast('Verificando…'); const r = await API.updaterCheck(); toast({ nourl: 'Nenhum endereço de atualização configurado.', badurl: 'O endereço precisa começar com https://', uptodate: 'Você já está na versão mais recente ', ready: `Atualização ${r.version} baixada. Reinicie para aplicar.`, needshell: 'Esta atualização exige baixar o programa de novo.', error: 'Não consegui verificar: ' + (r.error || '') }[r.status] || 'Pronto'); } }, 'Verificar atualizações agora')),
     h('Sala de cinema'), note('Endereço do servidor de salas. Normalmente chega sozinho pelas atualizações (arquivo room.json no GitHub).'),
     el('div', { class: 'crow' }, (() => { const u = el('input', { placeholder: 'wss://seu-servidor.onrender.com', style: 'flex:1', id: 'roomurl' }); API.roomUrl().then(v => { u.value = v || ''; }); return u; })(), el('button', { onclick: async () => { await API.roomSetUrl($('#roomurl').value); toast('Endereço salvo'); } }, 'Salvar')),
-    h('Chave do TMDB'), info.hasBundledKey ? note('✅ Usando a chave que veio junto com o programa.') : info.hasUserKey ? note('✅ Chave configurada.') : note('Gratuita: themoviedb.org → Configurações → API.'),
+    h('Chave do TMDB'), info.hasBundledKey ? note('Usando a chave que veio junto com o programa.') : info.hasUserKey ? note('Chave configurada.') : note('Gratuita: themoviedb.org → Configurações → API.'),
     info.hasBundledKey ? null : el('div', { class: 'crow' }, key, el('button', { class: 'btn red', onclick: async () => { if (!key.value.trim()) return; await API.setKey(key.value); toast('Chave salva. Reabra o app para recarregar tudo.'); } }, 'Salvar')),
-    info.hasKey && !info.hasBundledKey ? el('div', { class: 'crow' }, el('button', { onclick: async () => { const r = await API.exportConfig(); if (r && !r.error) toast('Salvo! Coloque esse config.json ao lado do CinemaStation.exe dos seus amigos.'); } }, '🎁 Gerar config.json para amigos')) : null,
-    h('Perfil'), el('div', { class: 'crow' }, el('button', { style: 'color:#ff6b81', onclick: async () => { if (await ask(`Excluir o perfil "${PROFILE.name}" e todos os dados dele? Isso não pode ser desfeito.`, 'Excluir', 'Cancelar')) { await API.deleteProfile(PROFILE.id); location.reload(); } } }, '🗑 Excluir este perfil')));
+    info.hasKey && !info.hasBundledKey ? el('div', { class: 'crow' }, el('button', { onclick: async () => { const r = await API.exportConfig(); if (r && !r.error) toast('Salvo! Coloque esse config.json ao lado do CinemaStation.exe dos seus amigos.'); } }, 'Gerar config.json para amigos')) : null,
+    h('Perfil'), el('div', { class: 'crow' }, el('button', { style: 'color:#ff6b81', onclick: async () => { if (await ask(`Excluir o perfil "${PROFILE.name}" e todos os dados dele? Isso não pode ser desfeito.`, 'Excluir', 'Cancelar')) { await API.deleteProfile(PROFILE.id); location.reload(); } } }, 'Excluir este perfil')));
   let taps = 0;
   const ver = el('div', { style: 'margin-top:28px;color:var(--mut);font-size:12px;user-select:none', onclick: () => { if (++taps >= 5) { taps = 0; adv.classList.toggle('hidden'); toast(adv.classList.contains('hidden') ? 'Opções avançadas ocultas' : 'Opções avançadas liberadas'); } } }, 'CinemaStation ' + up.version);
   m.append(el('div', { class: 'mbox' }, el('button', { class: 'mclose', onclick: closeModal }, '✕'), el('div', { class: 'cedit' },
     el('div', { style: 'display:flex;gap:16px;align-items:center' }, avatarEl(PROFILE, ''), el('div', {}, el('h2', { style: 'margin:0' }, PROFILE.name), note(`${Object.keys(ST.seen).length} filmes no histórico`))),
-    el('div', { class: 'crow', style: 'flex-wrap:wrap' }, el('button', { onclick: () => location.reload() }, '🔄 Trocar de perfil'), el('button', { onclick: async () => { const n = await promptText('Novo nome do perfil'); if (n && n.trim()) { PROFILE = await API.updateProfile({ name: n }); toast('Nome alterado'); settingsModal(); } } }, '✏️ Renomear'),
-      el('button', { onclick: async () => { const x = await promptText('Novo PIN (4 a 6 números). Deixe em branco para remover.', true); if (x === null) return; if (x && !/^\d{4,6}$/.test(x)) return toast('PIN inválido'); PROFILE = await API.updateProfile({ pin: x || null }); toast(x ? 'PIN definido' : 'PIN removido'); } }, '🔒 PIN'),
-      el('button', { onclick: async () => { const f = await API.exportProfile(); if (f) toast('Perfil salvo em ' + f); } }, '📤 Exportar perfil')),
+    el('div', { class: 'crow', style: 'flex-wrap:wrap' }, el('button', { onclick: () => location.reload() }, 'Trocar de perfil'), el('button', { onclick: async () => { const n = await promptText('Novo nome do perfil'); if (n && n.trim()) { PROFILE = await API.updateProfile({ name: n }); toast('Nome alterado'); settingsModal(); } } }, 'Renomear'),
+      el('button', { onclick: async () => { const x = await promptText('Novo PIN (4 a 6 números). Deixe em branco para remover.', true); if (x === null) return; if (x && !/^\d{4,6}$/.test(x)) return toast('PIN inválido'); PROFILE = await API.updateProfile({ pin: x || null }); toast(x ? 'PIN definido' : 'PIN removido'); } }, 'PIN'),
+      el('button', { onclick: async () => { const f = await API.exportProfile(); if (f) toast('Perfil salvo em ' + f); } }, 'Exportar perfil')),
     h('Letterboxd (opcional)'), note(`Quem usa Letterboxd pode importar o histórico: Letterboxd → Settings → Import & Export → Export your data. ${LBW.length || LBL.length ? `Importado: ${LBW.length} assistidos, ${LBL.length} na watchlist.` : ''}`),
-    el('div', { class: 'crow' }, el('button', { onclick: async () => { const r = await API.importCsv(); if (!r) return; const b = await API.boot(); LBW = b.watched; LBL = b.watchlist; toast(`Importado: ${r.watched} assistidos, ${r.watchlist} na watchlist`); closeModal(); importLB(); } }, '📥 Importar arquivos CSV…')),
+    el('div', { class: 'crow' }, el('button', { onclick: async () => { const r = await API.importCsv(); if (!r) return; const b = await API.boot(); LBW = b.watched; LBL = b.watchlist; toast(`Importado: ${r.watched} assistidos, ${r.watchlist} na watchlist`); closeModal(); importLB(); } }, 'Importar arquivos CSV…')),
     adv, ver)));
 }
 
@@ -1262,8 +1718,9 @@ async function start() {
   sq.onblur = () => { if (!sq.value) sb.classList.remove('open'); };
   main.addEventListener('scroll', () => $('#nav').classList.toggle('solid', main.scrollTop > 30));
   addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#player').classList.contains('hidden')) leavePlayer(); else if (!$('#modal').classList.contains('hidden')) closeModal(); } });
-  API.onUpdateReady(d => { const b = $('#updbar'); b.classList.remove('hidden'); b.innerHTML = ''; b.append(el('div', {}, el('b', {}, `🆕 Atualização ${d.version} pronta`), d.notes ? el('small', {}, d.notes) : null), el('button', { class: 'btn red', onclick: () => API.updaterRestart() }, 'Reiniciar agora'), el('button', { onclick: () => b.classList.add('hidden') }, 'Depois')); });
+  API.onUpdateReady(d => { const b = $('#updbar'); b.classList.remove('hidden'); b.innerHTML = ''; b.append(el('div', {}, el('b', {}, `Atualização ${d.version} pronta`), d.notes ? el('small', {}, d.notes) : null), el('button', { class: 'btn red', onclick: () => API.updaterRestart() }, 'Reiniciar agora'), el('button', { onclick: () => b.classList.add('hidden') }, 'Depois')); });
   $('#roombtn').onclick = () => ST && roomModal(); $('#rbtn').onclick = () => { roomPanel(); $('#rpanel').classList.toggle('hidden'); };
+  API.onPlayerEvent?.(playerEvent); $('#prel').onclick = () => { if (!PLAYER) return; PLAYER.warned = false; $('#perr').classList.add('hidden'); toast('Recarregando…'); wv?.reload(); };
   API.onPlayerBack(() => { if (!$('#player').classList.contains('hidden')) leavePlayer(); });
   API.appArgs().then(a => { if (a.tv || localStorage.getItem('tv') === '1') setTV(true, true); });
   showProfiles(); API.updaterConfirm();

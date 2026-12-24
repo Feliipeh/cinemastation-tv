@@ -10,11 +10,11 @@
 </defs></svg>
 <header id="nav">
   <div class="logo"><svg viewBox="0 0 40 40" width="34" height="34"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff3b5c"/><stop offset="1" stop-color="#ffb347"/></linearGradient></defs><path d="M20 2 36 11v18L20 38 4 29V11z" fill="url(#lg)"/><path d="M16 12.5 28 20l-12 7.5z" fill="#0b0b12"/></svg><span>CINEMA<b>STATION</b></span></div>
-  <nav id="tabs"><a data-page="home">Início</a><a data-page="tv">Séries</a><a data-page="movie">Filmes</a><a data-page="anime">Animes</a><a data-page="list">Minha lista</a></nav>
+  <nav id="tabs"><a data-page="home">Início</a><a data-page="tv">Séries</a><a data-page="movie">Filmes</a><a data-page="anime">Animes</a><a data-page="list">Minha lista</a><a data-page="ai"><svg class="aistar" viewBox="0 0 100 100" aria-hidden="true"><path fill="#2f99df" d="M50 0C50 27.6 72.4 50 100 50C72.4 50 50 72.4 50 100C50 72.4 27.6 50 0 50C27.6 50 50 27.6 50 0Z"/></svg>Pedir à IA</a></nav>
   <div class="sp"></div>
-  <div id="searchbox"><button id="sbtn" title="Buscar">⌕</button><input id="sq" placeholder="Títulos, séries, filmes..."></div>
-  <button id="roombtn" title="Sala de cinema com amigos">👥</button>
-  <button id="gear" title="Meu perfil">🎬</button>
+  <div id="searchbox"><button id="sbtn" title="Buscar"><svg class="hico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5"/></svg></button><input id="sq" placeholder="Títulos, séries, filmes..."></div>
+  <button id="roombtn" title="Sala de cinema com amigos"><svg class="hico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M16 3.5a4 4 0 0 1 0 7.5M18 15c2.5.7 4 2.7 4 6"/></svg></button>
+  <button id="gear" title="Meu perfil"><svg class="hico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.500-6 8-6s8 2 8 6"/></svg></button>
 </header>
 <main id="main"></main>
 <div id="pill" class="hidden"></div>
@@ -26,8 +26,12 @@
 <section id="player" class="hidden">
     <div id="perr" class="hidden"></div>
   <div id="pnext" class="hidden"></div>
+  <div id="ip" class="hidden"><video id="ivid" playsinline></video><div id="ibuf" class="hidden">Carregando…</div>
+    <div id="ictl"><div id="iseekrow"><span id="icur">0:00</span><input type="range" id="iseek" min="0" max="1000" value="0" step="1"><span id="idur">0:00</span></div>
+      <div id="ibtns"><button id="iplay" title="Play/Pausa (espaço)">▶</button><button id="iback" title="Voltar 10s (←)">−10s</button><button id="ifwd" title="Avançar 10s (→)">+10s</button><input type="range" id="ivol" min="0" max="100" value="100" title="Volume (↑ ↓)"><span class="sp"></span><small id="imode"></small><button id="iaud" class="hidden">Áudio</button><button id="ifs" title="Tela cheia (F)">⛶</button></div></div>
+    <div id="imenu" class="hidden"></div></div>
   <div id="rhud" class="hidden"></div><div id="rcount" class="hidden"></div><div id="rfloat"></div><div id="rpanel" class="hidden"></div>
-  <div id="pbar"><button id="pback">← Voltar</button><span id="ptitle"></span><span class="sp"></span><small class="phint" id="psrv"></small><small class="phint">Conta do Stremio: ícone do perfil no topo direito do site</small><button id="rbtn" class="hidden">👥 Sala</button><button id="papp">Abrir no app do Stremio</button><button id="pdone">✓ Terminei</button></div>
+  <div id="pbar"><button id="pback">← Voltar</button><span id="ptitle"></span><span class="sp"></span><small class="phint" id="psrv"></small><small class="phint">Conta do Stremio: ícone do perfil no topo direito do site</small><button id="prel" title="Recarregar o player (use depois de confirmar algo no navegador)">↻ Recarregar</button><button id="rbtn" class="hidden">Sala</button><button id="papp">Abrir no app do Stremio</button><button id="pdone">✓ Terminei</button></div>
 </section>
 <section id="end" class="hidden"></section>
 <section id="profiles" class="hidden"></section>
