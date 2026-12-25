@@ -225,7 +225,7 @@ const ask = async (bases, kind, type, id) => (await Promise.all(bases.map(async 
     return (r[kind === 'stream' ? 'streams' : 'subtitles'] || []).map(x => ({ ...x, addon: new URL(u).hostname.split('.')[0] }));
   } catch { return []; }
 }))).flat().filter(x => /^https?:\/\//i.test(x.url || ''));
-const rank = l => (/1080/.test(l) ? 0 : /720/.test(l) ? 1 : /2160|4k/i.test(l) ? 3 : 2);
+const rank = l => (/2160|\b4k\b|\buhd\b/i.test(l) ? 0 : /1080/.test(l) ? 1 : /720/.test(l) ? 2 : 3);   // 4K primeiro
 window.TV_PLAY = async (it, s = 1, e = 1) => {
   const r = await window.api.stream({ type: it.type, tmdbId: it.id });
   if (!r.imdb) return say('Não achei o código IMDb deste título.');
@@ -235,7 +235,7 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   const [streams, subs] = await Promise.all([ask(bases, 'stream', type, id), ask(bases, 'subtitles', type, id)]);
   const label = x => `${x.name || ''} ${x.title || x.description || ''} ${x.behaviorHints?.filename || ''}`;
   const ficha = await fichaDoFilme(it), titulos = (ficha.titles || [it.title]).join(' | ');
-  const sources = streams.filter(x => !fonteErrada(label(x), titulos, ficha.year)).sort((a, b) => rank(label(a)) - rank(label(b))).slice(0, 15).map(x => ({
+  const sources = streams.filter(x => !fonteErrada(label(x), titulos, ficha.year)).sort((a, b) => rank(label(a)) - rank(label(b))).filter((x, i, l) => l.slice(0, i).filter(y => rank(label(y)) === rank(label(x))).length < 5).map(x => ({
     url: x.url, headers: x.behaviorHints?.proxyHeaders?.request || {},
     name: [(label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.addon].filter(Boolean).join(' · ') }));
   if (!sources.length) return say('Nenhuma fonte com link direto para este título.');
