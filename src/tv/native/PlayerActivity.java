@@ -109,6 +109,12 @@ public class PlayerActivity extends AppCompatActivity {
             top.addView(list);
             if (ep >= 0 && ep + 1 < eps.length()) top.addView(nextEp);
         }
+        Button legenda = new Button(this);
+        legenda.setText("Legenda");
+        legenda.setTextColor(0xFFFFFFFF);
+        legenda.setBackgroundResource(android.R.drawable.list_selector_background);
+        legenda.setOnClickListener(v -> subMenu());
+        top.addView(legenda);
         top.addView(shape);
         top.addView(quality);
         for (Button x : new Button[] { back, shape, quality }) { x.setBackgroundResource(android.R.drawable.list_selector_background); x.setTextColor(0xFFFFFFFF); }
@@ -119,6 +125,72 @@ public class PlayerActivity extends AppCompatActivity {
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         setContentView(root);
         open();
+    }
+
+    private long delayMs = 0;
+    private String textLang;
+    private final Map<String, String> shifted = new HashMap<>();   // legenda original -> arquivo com atraso
+
+    private float subScale() { return getSharedPreferences("cs", MODE_PRIVATE).getFloat("subScale", 1f); }
+
+    private void applySubSize() {
+        if (view.getSubtitleView() == null) return;
+        view.getSubtitleView().setApplyEmbeddedFontSizes(false);
+        view.getSubtitleView().setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subScale());
+    }
+
+    private void subMenu() {
+        String[] op = { "Letra maior (" + Math.round(subScale() * 100) + "%)", "Letra menor",
+            "Legenda adiantada: atrasar (" + (delayMs / 1000f) + " s)", "Legenda atrasada: adiantar", "Zerar ajustes" };
+        new AlertDialog.Builder(this).setTitle("Legenda").setItems(op, (d, i) -> {
+            float sc = i == 0 ? subScale() + 0.1f : i == 1 ? subScale() - 0.1f : i == 4 ? 1f : subScale();
+            getSharedPreferences("cs", MODE_PRIVATE).edit().putFloat("subScale", Math.max(0.5f, Math.min(2.5f, sc))).apply();
+            applySubSize();
+            if (i >= 2) shiftSubs(i == 2 ? delayMs + 500 : i == 3 ? delayMs - 500 : 0);
+            else subMenu();
+        }).setNegativeButton("Fechar", null).show();
+    }
+
+    // o player do Android não atrasa legenda: baixa o .srt, soma o atraso aos tempos e recarrega
+    private void shiftSubs(long ms) {
+        final JSONArray list = data.optJSONArray("subs");
+        if (list == null || list.length() == 0) { Toast.makeText(this, "Só dá para ajustar o tempo das legendas online", Toast.LENGTH_LONG).show(); return; }
+        Toast.makeText(this, "Ajustando a legenda…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            Map<String, String> out = new HashMap<>();
+            for (int i = 0; ms != 0 && i < Math.min(list.length(), 8); i++) {
+                String url = list.optJSONObject(i).optString("url");
+                try {
+                    java.net.URLConnection c = new java.net.URL(url).openConnection();
+                    c.setConnectTimeout(8000); c.setReadTimeout(8000);
+                    java.io.File f = new java.io.File(getCacheDir(), "leg" + i + "_" + ms + ".srt");
+                    // ISO-8859-1 na ida e na volta mantém os bytes (acentos) como vieram
+                    try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(), "ISO-8859-1"));
+                         java.io.Writer w = new java.io.OutputStreamWriter(new java.io.FileOutputStream(f), "ISO-8859-1")) {
+                        java.util.regex.Pattern t = java.util.regex.Pattern.compile("(\\d+):(\\d\\d):(\\d\\d)[,.](\\d{3})");
+                        for (String line; (line = in.readLine()) != null; ) {
+                            if (line.contains("-->")) {
+                                java.util.regex.Matcher m = t.matcher(line);
+                                StringBuffer b = new StringBuffer();
+                                while (m.find()) {
+                                    long v = Math.max(0, Long.parseLong(m.group(1)) * 3600000 + Long.parseLong(m.group(2)) * 60000 + Long.parseLong(m.group(3)) * 1000 + Long.parseLong(m.group(4)) + ms);
+                                    m.appendReplacement(b, String.format(java.util.Locale.ROOT, "%02d:%02d:%02d,%03d", v / 3600000, v / 60000 % 60, v / 1000 % 60, v % 1000));
+                                }
+                                m.appendTail(b);
+                                line = b.toString();
+                            }
+                            w.write(line + "\n");
+                        }
+                    }
+                    out.put(url, Uri.fromFile(f).toString());
+                } catch (Exception ignored) { }
+            }
+            runOnUiThread(() -> {
+                if (isFinishing() || player == null) return;
+                if (ms != 0 && out.isEmpty()) { Toast.makeText(this, "Não consegui ajustar essa legenda", Toast.LENGTH_LONG).show(); return; }
+                delayMs = ms; shifted.clear(); shifted.putAll(out); open();
+            });
+        }).start();
     }
 
     private void open() {
@@ -133,12 +205,13 @@ public class PlayerActivity extends AppCompatActivity {
             http.setDefaultRequestProperties(m);
         }
         player = new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http))).build();
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setPreferredAudioLanguage("pt").build());
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setPreferredAudioLanguage("pt").setPreferredTextLanguage(textLang).build());
+        applySubSize();
         List<MediaItem.SubtitleConfiguration> subs = new ArrayList<>();
         JSONArray list = data.optJSONArray("subs");
         for (int i = 0; list != null && i < list.length(); i++) {
             JSONObject x = list.optJSONObject(i);
-            subs.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse(x.optString("url")))
+            subs.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse(shifted.containsKey(x.optString("url")) ? shifted.get(x.optString("url")) : x.optString("url")))
                 .setMimeType(MimeTypes.APPLICATION_SUBRIP).setLanguage(x.optString("lang")).build());
         }
         view.setPlayer(player);
@@ -151,13 +224,35 @@ public class PlayerActivity extends AppCompatActivity {
                     if (seg > 0 && (seg < min || (max > 0 && seg > max))) { handler.removeCallbacks(timeout); view.post(() -> next()); return; }   // não é o filme
                     handler.removeCallbacks(timeout); tried = 0;
                 }
-                if (state == Player.STATE_ENDED) finish();
+                if (state == Player.STATE_ENDED) ended();
             }
         });
         player.setMediaItem(new MediaItem.Builder().setUri(s.optString("url")).setSubtitleConfigurations(subs).build(), position);
         player.prepare();
         player.play();
         handler.postDelayed(timeout, 15000);
+    }
+
+    // fim do episódio: conta 8 segundos e vai para o próximo
+    private void ended() {
+        JSONArray eps = data.optJSONArray("eps");
+        int ep = data.optInt("ep", -1);
+        if (eps == null || ep < 0 || ep + 1 >= eps.length()) { finish(); return; }
+        final int[] left = { 8 };
+        AlertDialog dlg = new AlertDialog.Builder(this).setTitle("Próximo episódio").setMessage(eps.optString(ep + 1))
+            .setPositiveButton("Assistir agora", null).setNegativeButton("Cancelar", null).setCancelable(false).create();
+        Runnable tick = new Runnable() {
+            @Override public void run() {
+                if (isFinishing()) return;
+                if (left[0] <= 0) { dlg.dismiss(); goTo = ep + 1; finish(); return; }
+                dlg.setMessage(eps.optString(ep + 1) + "\nComeça em " + left[0]-- + " s");
+                handler.postDelayed(this, 1000);
+            }
+        };
+        dlg.show();
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> { handler.removeCallbacks(tick); dlg.dismiss(); goTo = ep + 1; finish(); });
+        dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> { handler.removeCallbacks(tick); dlg.dismiss(); finish(); });
+        tick.run();
     }
 
     private void next() {
@@ -182,6 +277,8 @@ public class PlayerActivity extends AppCompatActivity {
     private void release() {
         handler.removeCallbacks(timeout);
         if (player == null) return;
+        for (androidx.media3.common.Tracks.Group g : player.getCurrentTracks().getGroups())
+            if (g.getType() == androidx.media3.common.C.TRACK_TYPE_TEXT && g.isSelected()) textLang = g.getTrackFormat(0).language;
         if (player.getCurrentPosition() > 0) position = player.getCurrentPosition();
         if (player.getDuration() > 0) duration = player.getDuration();
         player.release();

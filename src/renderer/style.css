@@ -301,3 +301,5 @@ html.tv ::-webkit-scrollbar{display:none}html.tv .arrow{display:none}
 .card .cover .btns button{height:24px!important;min-height:0!important;padding:0 6px!important;font-size:11px!important;border-radius:6px!important}
 .card .cover .btns button svg{width:13px;height:13px}
 .card .cover .btns button.play{height:26px!important;font-size:11px!important}
+
+.temalogo{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}.temalogo svg{width:30px;height:21px}

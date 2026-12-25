@@ -221,6 +221,31 @@ function tirarDaFileira(it) {
   volta();
 }
 const juntoRow = { make: (i, o) => { const p = ST.progress[i.key]; return p?.d && p.t / p.d > 0.02 && p.t / p.d < 0.93 || i.type === 'movie' ? wideCard(i, o) : wideCard(i, { ...o, ...nextRow }); }, onRemove: tirarDaFileira, removeTitle: 'Remover de Continuar assistindo' };
+// ---------- aviso de episódio novo das séries que a pessoa está assistindo ----------
+const chaveNovo = k => `cs:novo:${PROFILE.id}:${k}`;
+const avisados = new Set(), fichasNovas = {};
+async function novosEps() {
+  const chaves = [...new Set([...Object.keys(ST.eps), ...Object.keys(ST.progress)])].filter(k => ST.items[k]?.type === 'tv' && !ST.items[k].src);
+  const achados = await Promise.all(chaves.map(async k => {
+    const d = await (fichasNovas[k] ||= T(`/tv/${ST.items[k].id}`).catch(() => null)), u = d?.last_episode_to_air;
+    if (!u?.air_date) return null;
+    const dias = (Date.now() - new Date(u.air_date + 'T00:00:00')) / 864e5, ep = `${u.season_number}-${u.episode_number}`;
+    if (dias < 0 || dias > 21 || epSeen(k, u.season_number, u.episode_number) || localStorage.getItem(chaveNovo(k)) === ep) return null;
+    return { it: ST.items[k], u, ep };
+  }));
+  const l = achados.filter(Boolean).sort((a, b) => b.u.air_date.localeCompare(a.u.air_date));
+  l.forEach(n => { novoInfo[n.it.key] = n; });
+  const ineditos = l.filter(n => !avisados.has(n.it.key + n.ep));
+  ineditos.forEach(n => avisados.add(n.it.key + n.ep));
+  if (ineditos.length) toast(ineditos.length === 1 ? `Saiu episódio novo de ${ineditos[0].it.title}` : `Saíram episódios novos em ${ineditos.length} séries que você assiste`);
+  return l.map(n => n.it);
+}
+const novoInfo = {};
+const novoRow = {
+  make: (i, o) => wideCard(i, o), pick: it => playNext(it),
+  label: it => { const n = novoInfo[it.key]; return n ? `NOVO · T${n.u.season_number} E${n.u.episode_number}` : ''; },
+  onRemove: it => { localStorage.setItem(chaveNovo(it.key), novoInfo[it.key]?.ep || ''); go(PAGE); }, removeTitle: 'Dispensar aviso',
+};
 function removeProgress(it) {
   const prev = ST.progress[it.key]; delete ST.progress[it.key]; save(); document.querySelectorAll(`.card[data-key="${it.key}"] .cprog`).forEach(c => c.remove());
   toast('Removido de "Continuar assistindo"', () => { ST.progress[it.key] = prev; save(); if (['home', 'tv', 'movie'].includes(PAGE)) go(PAGE); }); if (['home', 'tv', 'movie'].includes(PAGE)) go(PAGE);
@@ -289,17 +314,17 @@ function pageHome(kind) {
   queueMicrotask(() => { if (kind !== 'tv') { drawHomeSagas(); loadSagas(); } });
   const sagas = kind === 'tv' ? null : el('section', { class: 'row', id: 'homesagas' });
   const cont = () => fromLib(Object.entries(ST.progress).filter(([, p]) => p.d && p.t / p.d > 0.02 && p.t / p.d < 0.93).sort((a, b) => b[1].at - a[1].at).map(([k]) => k)).filter(i => kind === 'all' || i.type === kind);
-  if (kind === 'all') rows.append(row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), row('Minha lista', () => fromLib(ST.list).slice(0, 60)), sagas);
+  if (kind === 'all') rows.append(row('Episódios novos', novosEps, novoRow), row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), row('Minha lista', () => fromLib(ST.list).slice(0, 60)), sagas);
   const last = Object.entries(ST.seen).filter(([k]) => ST.items[k]?.type === 'movie').sort((a, b) => (b[1].date || '').localeCompare(a[1].date || ''))[0];
   if (kind === 'all') {
-    rows.append(row('Em alta esta semana', () => list('/trending/all/week')), eraRow());
+    rows.append(row('Em alta esta semana', () => list('/trending/all/week')), eraRow(), ...temas());
     if (last) rows.append(row('Porque você assistiu ' + ST.items[last[0]].title, () => list(`/movie/${ST.items[last[0]].id}/recommendations`, {}, 'movie')));
     rows.append(row('Filmes populares', () => list('/movie/popular', {}, 'movie')), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG.slice(0, 5), 'movie'));
     rows.append(row('Assistidos recentemente', () => fromLib(Object.entries(ST.seen).filter(([k]) => ST.items[k]).sort((a, b) => (b[1].date || '').localeCompare(a[1].date || '')).slice(0, 40).map(([k]) => k))));
   } else if (kind === 'movie') {
-    rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), sagas, row('Populares agora', () => list('/movie/popular', {}, 'movie')), eraRow(), row('Em cartaz', () => list('/movie/now_playing', {}, 'movie')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG, 'movie'));
+    rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), sagas, row('Populares agora', () => list('/movie/popular', {}, 'movie')), eraRow(), ...temas(), row('Em cartaz', () => list('/movie/now_playing', {}, 'movie')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG, 'movie'));
   } else {
-    rows.append(row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('No ar', () => list('/tv/on_the_air', {}, 'tv')), row('Mais bem avaliadas', () => list('/tv/top_rated', {}, 'tv')), ...genreRows(TG, 'tv'));
+    rows.append(row('Episódios novos', novosEps, novoRow), row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('No ar', () => list('/tv/on_the_air', {}, 'tv')), row('Mais bem avaliadas', () => list('/tv/top_rated', {}, 'tv')), ...genreRows(TG, 'tv'));
   }
 }
 // ---------- vitrine: de volta para os anos 90 e 2000 ----------
@@ -310,6 +335,37 @@ function eraRow() {
   const h = sec.querySelector('h2'); h.setAttribute('aria-label', 'De volta para os anos 90 e 2000');
   h.innerHTML = '<span class="eralogo">DE VOLT<svg viewBox="0 0 34 24" aria-hidden="true"><path d="M17 1 1 12l16 11zM33 1 17 12l16 11z" fill="currentColor"/></svg> PARA</span><span class="erasub">os anos 90 e 2000</span>';
   return sec;
+}
+
+// ---------- listas temáticas (mesmo estilo de logo dos anos 90 e 2000) ----------
+// [1ª parte, símbolo, 2ª parte, frase, degradê, cor do símbolo, filtro do TMDB]
+const TEMAS = [
+  ['PRESOS', 'M5 1h24v3l-9 8 9 8v3H5v-3l9-8-9-8z', 'NO TEMPO', 'viagens, loops e paradoxos', '#7dd3fc,#818cf8,#c084fc', '#818cf8', { with_keywords: 4379 }],
+  ['O GRANDE', 'M8 2h18l7 8-16 13L1 10z', 'GOLPE', 'um plano perfeito. quase.', '#fde68a,#facc15,#34d399', '#facc15', { with_keywords: 10051 }],
+  ['ACONTECEU', 'M17 1l5 7 8 1-5 6 1 8-9-3-9 3 1-8-5-6 8-1z', 'DE VERDADE', 'histórias reais que parecem mentira', '#fef3c7,#fbbf24,#f97316', '#fbbf24', { with_keywords: 9672 }],
+  ['DEPOIS', 'M17 0a12 12 0 1 1-.1 0zM17 3v9l-8 5 2 3 6-4 6 4 2-3-8-5z', 'DO FIM', 'sobreviver é só o começo', '#fdba74,#f97316,#ef4444', '#f97316', { with_keywords: 4458 }],
+  ['CORRA', 'M17 1c7 0 12 4 12 10 0 3-2 5-4 6v6H9v-6c-2-1-4-3-4-6C5 5 10 1 17 1zM12 9a3 3 0 1 0 .1 0zm10 0a3 3 0 1 0 .1 0z', 'ELES VÊM AÍ', 'zumbis para todos os gostos', '#bef264,#4ade80,#22d3ee', '#84cc16', { with_keywords: 12377 }],
+  ['ACERTO', 'M32 1 12 17l-3-3-3 3 2 2-6 4 2 1 5-2 3-3 3 1 2-3-2-2z', 'DE CONTAS', 'a vingança vem a cavalo', '#fecaca,#f87171,#fb923c', '#f87171', { with_keywords: 9748 }],
+  ['PÉ NA', 'M11 2h12l10 21H1zM16 4v5h2V4zm0 8v5h2v-5zm0 8v3h2v-3z', 'ESTRADA', 'viagens que mudam tudo', '#93c5fd,#fcd34d,#fb923c', '#fcd34d', { with_keywords: 7312 }],
+  ['SINAL', 'M17 1c6 0 8 5 8 11l4 6H5l4-6C9 6 11 1 17 1zm-4 19h8c-1 4-7 4-8 0z', 'DO RECREIO', 'dramas e confusões de colégio', '#f9a8d4,#f472b6,#a78bfa', '#f472b6', { with_keywords: 6270 }],
+  ['SUSPENSE', 'M1 12Q17-6 33 12 17 30 1 12zm16-6a6 6 0 1 0 .1 0z', 'COREANO', 'reviravoltas sem piedade', '#f9a8d4,#f43f5e,#a78bfa', '#f43f5e', { with_original_language: 'ko', with_genres: 53 }],
+  ['TARDES', 'M31 2C13 1 3 8 5 19l-3 4h4l2-3c13 3 22-4 23-18zM10 17c4-6 9-9 15-11-5 4-9 7-12 12z', 'NO GHIBLI', 'para assistir de coração leve', '#86efac,#5eead4,#7dd3fc', '#5eead4', { with_companies: 10342 }],
+  ['JOIAS', 'M9 2h16l8 7-16 14L1 9z', 'ESCONDIDAS', 'muito bons e pouco comentados', '#a5f3fc,#c4b5fd,#f0abfc', '#c4b5fd', { 'vote_average.gte': 7.4, 'vote_count.gte': 300, 'vote_count.lte': 1500 }],
+  ['SÓ OS', 'M20 0 6 14h9l-2 10 15-15h-9z', 'CURTINHOS', 'menos de 1h35, sem enrolação', '#99f6e4,#2dd4bf,#fde047', '#fde047', { 'with_runtime.lte': 95, 'with_runtime.gte': 70, 'vote_count.gte': 1000 }],
+  ['ANTES', 'M17 0a12 12 0 1 1-.1 0zM17 3a3 3 0 1 0 .1 0zm0 12a3 3 0 1 0 .1 0zM11 9a3 3 0 1 0 .1 0zm12 0a3 3 0 1 0 .1 0z', 'DA COR', 'clássicos até 1965', '#f5f5f4,#a8a29e,#e7e5e4', '#d6d3d1', { 'primary_release_date.lte': '1965-12-31', 'vote_count.gte': 800, sort_by: 'vote_average.desc' }],
+  ['FEITO', 'M17 1 33 12 17 23 1 12zm0 6a5 5 0 1 0 .1 0z', 'NO BRASIL', 'o melhor do nosso cinema', '#4ade80,#facc15,#60a5fa', '#facc15', { with_original_language: 'pt', with_origin_country: 'BR', 'vote_count.gte': 100 }],
+];
+const embaralha = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(p => p[1]);
+function temas() {
+  return embaralha(TEMAS).map(([a, desenho, b, frase, grad, cor, filtro]) => {
+    const nome = `${a} ${b}`;
+    const sec = row(nome, async () => embaralha(await list('/discover/movie', { sort_by: 'popularity.desc', ...filtro }, 'movie')));
+    sec.classList.add('era');
+    const h = sec.querySelector('h2'), pinta = `style="background-image:linear-gradient(90deg,${grad})"`;
+    h.setAttribute('aria-label', nome);
+    h.innerHTML = `<span class="temalogo"><span class="eralogo" ${pinta}>${a}</span><svg viewBox="0 0 34 24" aria-hidden="true" style="color:${cor}"><path d="${desenho}" fill="currentColor" fill-rule="evenodd"/></svg><span class="eralogo" ${pinta}>${b}</span></span><span class="erasub">${frase}</span>`;
+    return sec;
+  });
 }
 
 // ---------- sagas na home ----------
