@@ -206,6 +206,21 @@ function removeSeen(it, quiet) {
   if (PAGE === 'diary') document.querySelectorAll(`.card[data-key="${it.key}"]`).forEach(c => c.remove());
   if (!quiet) toast('Removido dos assistidos', () => { ST.seen[it.key] = prev; ST.tickets.push(...tix); save(); refreshBadges(it.key); if (PAGE === 'diary') pageDiary(); });
 }
+// uma fileira só: o que está pela metade + o próximo episódio das séries
+const chaveTirado = k => `cs:tirado:${PROFILE.id}:${k}`;
+const quando = k => Math.max(ST.progress[k]?.at || 0, ST.items[k]?.type === 'tv' || ST.items[k]?.type === 'anime' ? lastEpTs(k) || 0 : 0);
+async function juntaCont(cont, series) {
+  const vistos = new Set();
+  return [...await cont(), ...await series()].filter(i => !vistos.has(i.key) && vistos.add(i.key) && quando(i.key) >= Number(localStorage.getItem(chaveTirado(i.key)) || 0)).sort((a, b) => quando(b.key) - quando(a.key));
+}
+function tirarDaFileira(it) {
+  localStorage.setItem(chaveTirado(it.key), Date.now() + 1);
+  const prev = ST.progress[it.key]; delete ST.progress[it.key]; save();
+  const volta = () => { if (['home', 'tv', 'movie', 'anime'].includes(PAGE)) go(PAGE); };
+  toast('Removido de "Continuar assistindo"', () => { localStorage.removeItem(chaveTirado(it.key)); if (prev) ST.progress[it.key] = prev; save(); volta(); });
+  volta();
+}
+const juntoRow = { make: (i, o) => { const p = ST.progress[i.key]; return p?.d && p.t / p.d > 0.02 && p.t / p.d < 0.93 || i.type === 'movie' ? wideCard(i, o) : wideCard(i, { ...o, ...nextRow }); }, onRemove: tirarDaFileira, removeTitle: 'Remover de Continuar assistindo' };
 function removeProgress(it) {
   const prev = ST.progress[it.key]; delete ST.progress[it.key]; save(); document.querySelectorAll(`.card[data-key="${it.key}"] .cprog`).forEach(c => c.remove());
   toast('Removido de "Continuar assistindo"', () => { ST.progress[it.key] = prev; save(); if (['home', 'tv', 'movie'].includes(PAGE)) go(PAGE); }); if (['home', 'tv', 'movie'].includes(PAGE)) go(PAGE);
@@ -274,7 +289,7 @@ function pageHome(kind) {
   queueMicrotask(() => { if (kind !== 'tv') { drawHomeSagas(); loadSagas(); } });
   const sagas = kind === 'tv' ? null : el('section', { class: 'row', id: 'homesagas' });
   const cont = () => fromLib(Object.entries(ST.progress).filter(([, p]) => p.d && p.t / p.d > 0.02 && p.t / p.d < 0.93).sort((a, b) => b[1].at - a[1].at).map(([k]) => k)).filter(i => kind === 'all' || i.type === kind);
-  if (kind === 'all') rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), row('Próximo episódio', contSeries, nextRow), row('Minha lista', () => fromLib(ST.list).slice(0, 60)), sagas);
+  if (kind === 'all') rows.append(row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), row('Minha lista', () => fromLib(ST.list).slice(0, 60)), sagas);
   const last = Object.entries(ST.seen).filter(([k]) => ST.items[k]?.type === 'movie').sort((a, b) => (b[1].date || '').localeCompare(a[1].date || ''))[0];
   if (kind === 'all') {
     rows.append(row('Em alta esta semana', () => list('/trending/all/week')), eraRow());
@@ -284,7 +299,7 @@ function pageHome(kind) {
   } else if (kind === 'movie') {
     rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), sagas, row('Populares agora', () => list('/movie/popular', {}, 'movie')), eraRow(), row('Em cartaz', () => list('/movie/now_playing', {}, 'movie')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG, 'movie'));
   } else {
-    rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), row('Próximo episódio', contSeries, nextRow), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('No ar', () => list('/tv/on_the_air', {}, 'tv')), row('Mais bem avaliadas', () => list('/tv/top_rated', {}, 'tv')), ...genreRows(TG, 'tv'));
+    rows.append(row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('No ar', () => list('/tv/on_the_air', {}, 'tv')), row('Mais bem avaliadas', () => list('/tv/top_rated', {}, 'tv')), ...genreRows(TG, 'tv'));
   }
 }
 // ---------- vitrine: de volta para os anos 90 e 2000 ----------
@@ -1463,8 +1478,7 @@ function pageAnime() {
   const withHero = kind => async () => { const items = await feed(kind)(); const h = items.find(i => i.backdrop) || items[0]; if (h && !heroDone) { heroDone = true; buildHero(h, hero); } return items; };
   const E = { showError: true };
   rows.append(
-    row('Continuar assistindo', () => fromLib(Object.entries(ST.progress).filter(([, p]) => p.d && p.t / p.d > 0.02 && p.t / p.d < 0.93).sort((a, b) => b[1].at - a[1].at).map(([k]) => k)).filter(isAnime), { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }),
-    row('Próximo episódio', async () => (await contSeries()).filter(isAnime), nextRow),
+    row('Continuar assistindo', () => juntaCont(() => fromLib(Object.entries(ST.progress).filter(([, p]) => p.d && p.t / p.d > 0.02 && p.t / p.d < 0.93).sort((a, b) => b[1].at - a[1].at).map(([k]) => k)).filter(isAnime), async () => (await contSeries()).filter(isAnime)), juntoRow),
     row(`Novos animes da temporada · ${S.name} ${S.year}`, withHero('newSeason'), E), row('Em exibição (recorrentes)', feed('ongoing'), E), row(`Melhores de ${yr}`, feed('bestYear'), E),
     row('Mais bem avaliados da história', feed('topAll'), E), row('Top em exibição agora', feed('topAiring'), E), row('Filmes de anime mais bem avaliados', feed('topMovies'), E),
     row('Minha lista de animes', () => fromLib(ST.list).filter(isAnime)));
