@@ -293,3 +293,11 @@ html.tv ::-webkit-scrollbar{display:none}html.tv .arrow{display:none}
 .card .cover .tools{display:flex;gap:6px}.card .cover .tools button{flex:1}
 .card .cover button.on,.card .cover button.inlist{color:var(--red);background:#fff}
 .card .cover .btns button.play{color:#fff;background:var(--red)}.card .cover .btns button.play:hover{background:#ff2d5f}
+
+/* botão de play e botões do cartão: menores e no tom do app */
+.wplay{font-size:0!important;width:32px!important;height:32px!important;min-width:0!important;padding:0!important;border:0!important;border-radius:50%!important;background:linear-gradient(135deg,#ff3d6e,#ffa24c)!important;box-shadow:0 2px 10px #0008}
+.wplay::after{content:"";display:block;margin:0 auto;width:0;height:0;border-left:10px solid #fff;border-top:6px solid transparent;border-bottom:6px solid transparent;transform:translateX(2px)}
+.card .cover .btns{gap:4px!important}
+.card .cover .btns button{height:24px!important;min-height:0!important;padding:0 6px!important;font-size:11px!important;border-radius:6px!important}
+.card .cover .btns button svg{width:13px;height:13px}
+.card .cover .btns button.play{height:26px!important;font-size:11px!important}

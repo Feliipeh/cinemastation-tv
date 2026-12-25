@@ -545,6 +545,12 @@ async function listaEps(it, s) {
   (r.episodes || []).forEach(x => { nome[x.episode_number] = x.name; });
   return { all, labels: all.map(([sn, n]) => `T${sn} E${n}` + (sn === s && nome[n] ? ` · ${nome[n].slice(0, 28)}` : '')) };
 }
+async function logoUrl(it) {
+  if (it.src || !it.id) return '';
+  const d = await T(`/${it.type === 'tv' ? 'tv' : 'movie'}/${it.id}/images?include_image_language=pt,en,null`).catch(() => null);
+  const l = d?.logos || [], x = l.find(a => a.iso_639_1 === 'pt') || l.find(a => a.iso_639_1 === 'en') || l[0];
+  return x ? `https://image.tmdb.org/t/p/w500${x.file_path.replace(/\.svg$/, '.png')}` : '';
+}
 async function play(it, s = 1, e = 1) {
   if (ROOM && !ROOM.applying) return roomPlay(it, s, e);   // dentro de uma sala, escolher um título abre para todos
   toast('Abrindo no Stremio...');

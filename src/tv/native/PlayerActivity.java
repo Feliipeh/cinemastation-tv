@@ -74,6 +74,18 @@ public class PlayerActivity extends AppCompatActivity {
         name.setText(data.optString("title"));
         name.setTextColor(0xFFFFFFFF);
         name.setTextSize(18);
+        final String logo = data.optString("logo");
+        if (!logo.isEmpty()) new Thread(() -> {
+            try (java.io.InputStream in = new java.net.URL(logo).openStream()) {
+                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeStream(in);
+                if (bmp == null) return;
+                float dp = getResources().getDisplayMetrics().density;
+                float k = Math.min(40 * dp / bmp.getHeight(), 160 * dp / bmp.getWidth());
+                android.graphics.drawable.BitmapDrawable art = new android.graphics.drawable.BitmapDrawable(getResources(), bmp);
+                art.setBounds(0, 0, Math.round(bmp.getWidth() * k), Math.round(bmp.getHeight() * k));
+                runOnUiThread(() -> { name.setText(""); name.setCompoundDrawables(art, null, null, null); });
+            } catch (Exception ignored) { }   // sem logo, fica o nome
+        }).start();
         top.addView(back);
         top.addView(name, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
         final org.json.JSONArray eps = data.optJSONArray("eps");
