@@ -650,7 +650,11 @@ const fonteErrada = (label, title, year) => {
   return extra.test(label) && !extra.test(title);
 };
 // ano e duração oficiais (TMDB) para recusar arquivo que não é o filme
-async function fichaDoFilme(it) {
+async function fichaDoFilme(it, s, e) {
+  if (it.type === 'tv' && !it.src) {   // recusa vídeo curto demais (aviso de "indisponível", amostra): contava como episódio visto
+    const t = await T(`/tv/${it.id}/season/${s}`).catch(() => null);
+    return { min: Math.floor(((t?.episodes || []).find(x => x.episode_number === e)?.runtime || 0) * 60 * 0.6) };
+  }
   if (it.type !== 'movie' || it.src) return {};
   const d = await API.tmdb(`/movie/${it.id}`, {}).catch(() => null);
   const seg = (d?.runtime || 0) * 60;
@@ -671,7 +675,7 @@ async function autoSources(P, web) {
     P.subs = [addons, hit[1], hit[2]];
     toast('Procurando fontes…');
     P.list = await API.sources(addons, hit[1], hit[2], localStorage.getItem('cs:bestAddon') || '');
-    P.ficha = await fichaDoFilme(P.item);
+    P.ficha = await fichaDoFilme(P.item, P.s, P.e);
     P.list = P.list.filter(x => !fonteErrada(x.label, (P.ficha.titles || [P.item.title]).join(' | '), P.ficha.year) );
     P.all = [...P.list];
     await nextSource(P);

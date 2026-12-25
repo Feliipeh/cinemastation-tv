@@ -234,7 +234,7 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   const type = it.type === 'tv' ? 'series' : 'movie', id = it.type === 'tv' ? `${r.imdb}:${s}:${e}` : r.imdb;
   const [streams, subs] = await Promise.all([ask(bases, 'stream', type, id), ask(bases, 'subtitles', type, id)]);
   const label = x => `${x.name || ''} ${x.title || x.description || ''} ${x.behaviorHints?.filename || ''}`;
-  const ficha = await fichaDoFilme(it), titulos = (ficha.titles || [it.title]).join(' | ');
+  const ficha = await fichaDoFilme(it, s, e), titulos = (ficha.titles || [it.title]).join(' | ');
   const sources = streams.filter(x => !fonteErrada(label(x), titulos, ficha.year)).sort((a, b) => rank(label(a)) - rank(label(b))).filter((x, i, l) => l.slice(0, i).filter(y => rank(label(y)) === rank(label(x))).length < 5).map(x => ({
     url: x.url, headers: x.behaviorHints?.proxyHeaders?.request || {},
     name: [(label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.addon].filter(Boolean).join(' · ') }));
