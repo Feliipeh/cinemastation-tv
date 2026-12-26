@@ -233,7 +233,7 @@ const dubRank = l => {
   const s = String(l);
   if (/dublad|\bdub(bed)?[ ._-]*(pt|br|por)\b|\bpt[ ._-]?br[ ._-]*dub|\bnacional\b/i.test(s)) return 2;
   if (/legendad/i.test(s)) return 0;
-  if (/🇧🇷|portugu[eê]s|portuguese|\bpt[ ._-]?br\b/i.test(s) && !/\bsubs?\b|subtitle|\bleg\b/i.test(s)) return 2;
+  if (/🇧🇷|🇵🇹|portugu[eê]s|portuguese|\bpt[ ._-]?br\b/i.test(s) && !/\bsubs?\b|subtitle|\bleg\b/i.test(s)) return 2;
   if (/\bdual\b|multi[ ._-]?audio|\bmulti\b(?![ ._-]*subs?)/i.test(s) && !/hindi|tamil|telugu|🇮🇳|🇷🇺|🇮🇹|\brus\b|\bita\b/i.test(s)) return 1;
   return 0;
 };
