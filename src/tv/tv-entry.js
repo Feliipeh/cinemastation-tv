@@ -216,17 +216,33 @@ const login = () => new Promise(done => {
 });
 async function addonsList() {
   const authKey = LS.getItem('cs:auth') || await login(); if (!authKey) return null;
-  const r = await stremio('addonCollectionGet', { type: 'AddonCollectionGet', authKey, update: true });
-  if (!r) { LS.removeItem('cs:auth'); return addonsList(); }
-  return r.addons.map(a => a.transportUrl).filter(u => /^https:\/\/.+\/manifest\.json$/i.test(u));
+  const chave = 'cs:addons:' + authKey.slice(-8);
+  const atualiza = async () => {
+    const r = await stremio('addonCollectionGet', { type: 'AddonCollectionGet', authKey, update: true });
+    if (!r) return null;
+    const l = r.addons.map(a => [a.transportUrl, a.manifest?.name || '']).filter(([u]) => /^https:\/\/.+\/manifest\.json$/i.test(u));
+    LS.setItem(chave, JSON.stringify(l)); return l;
+  };
+  const salva = JSON.parse(LS.getItem(chave) || '[]');
+  if (salva.length) { atualiza().catch(() => {}); return salva; }   // usa a guardada e atualiza por trás
+  const l = await atualiza();
+  if (!l) { LS.removeItem('cs:auth'); return addonsList(); }
+  return l;
 }
-const ask = async (bases, kind, type, id) => (await Promise.all(bases.map(async u => {
+// não espera addon atrasado: depois da primeira resposta boa, dá só mais 3 segundos
+const esperaCurta = (pedidos, serve) => new Promise(res => {
+  const out = pedidos.map(() => []); let falta = pedidos.length, t;
+  const fim = () => { clearTimeout(t); res(out.slice()); };
+  if (!falta) return fim();
+  pedidos.forEach((p, i) => p.then(v => { out[i] = v; if (!t && serve(v)) t = setTimeout(fim, 3000); if (!--falta) fim(); }));
+});
+const ask = async (bases, kind, type, id, qual) => (await esperaCurta(bases.map(async u => {
   try {
-    const c = new AbortController(); setTimeout(() => c.abort(), 10000);
+    const c = new AbortController(); setTimeout(() => c.abort(), 6000);
     const r = await (await fetch(`${u.replace(/\/manifest\.json$/i, '')}/${kind}/${type}/${encodeURIComponent(id)}.json`, { signal: c.signal })).json();
     return (r[kind === 'stream' ? 'streams' : 'subtitles'] || []).map(x => ({ ...x, addon: new URL(u).hostname.split('.')[0] }));
   } catch { return []; }
-}))).flat().filter(x => /^https?:\/\//i.test(x.url || ''));
+}), v => v.some(x => qual !== '4k' || e4k(`${x.name} ${x.title || x.description} ${x.behaviorHints?.filename}`)))).flat().filter(x => /^https?:\/\//i.test(x.url || ''));
 const rank = l => (/2160|\b4k\b|\buhd\b/i.test(l) ? 0 : /1080/.test(l) ? 1 : /720/.test(l) ? 2 : 3);   // 4K primeiro
 // 2 = dublado em português, 1 = dual/multi áudio (pode ter português), 0 = sem indicação
 const dubRank = l => {
@@ -241,13 +257,19 @@ const dubName = d => d === 2 ? 'Dublado' : d === 1 ? 'Dual áudio' : '';
 window.TV_PLAY = async (it, s = 1, e = 1) => {
   const r = await window.api.stream({ type: it.type, tmdbId: it.id });
   if (!r.imdb) return say('Não achei o código IMDb deste título.');
-  const bases = await addonsList(); if (!bases) return;
+  const continua = window.CS_SEGUE; window.CS_SEGUE = false;
+  const q = await qualidade(continua); if (!q) return;
+  const lst = await addonsList(); if (!lst) return;
+  const sem4k = q === 'hd' ? lst.filter(([u, n]) => !addon4k(n, u)) : lst;
+  const bases = (sem4k.length ? sem4k : lst).map(x => x[0]);
   say('Procurando fontes…');
   const type = it.type === 'tv' ? 'series' : 'movie', id = it.type === 'tv' ? await idEp(it, r.imdb, s, e) : r.imdb;
-  const [streams, subs] = await Promise.all([ask(bases, 'stream', type, id), ask(bases, 'subtitles', type, id)]);
+  const [streams, subs] = await Promise.all([ask(bases, 'stream', type, id, q), ask(bases, 'subtitles', type, id)]);
   const label = x => `${x.name || ''} ${x.title || x.description || ''} ${x.behaviorHints?.filename || ''}`;
   const ficha = await fichaDoFilme(it, s, e), titulos = (ficha.titles || [it.title]).join(' | ');
-  const sources = streams.filter(x => !fonteErrada(label(x), titulos, ficha.year)).sort((a, b) => (localStorage.getItem('cs:audio') !== 'orig' ? dubRank(label(b)) - dubRank(label(a)) : 0) || rank(label(a)) - rank(label(b))).filter((x, i, l) => l.slice(0, i).filter(y => rank(label(y)) === rank(label(x)) && dubRank(label(y)) === dubRank(label(x))).length < 5).map(x => ({
+  const boas = streams.filter(x => !fonteErrada(label(x), titulos, ficha.year));
+  const hd = boas.filter(x => !e4k(label(x)));
+  const sources = (q === 'hd' && hd.length ? hd : boas).sort((a, b) => (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || (localStorage.getItem('cs:audio') !== 'orig' ? dubRank(label(b)) - dubRank(label(a)) : 0) || rank(label(a)) - rank(label(b))).filter((x, i, l) => l.slice(0, i).filter(y => rank(label(y)) === rank(label(x)) && dubRank(label(y)) === dubRank(label(x))).length < 5).map(x => ({
     url: x.url, headers: x.behaviorHints?.proxyHeaders?.request || {},
     name: [dubName(dubRank(label(x))), (label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.addon].filter(Boolean).join(' · ') }));
   if (!sources.length) return say('Nenhuma fonte com link direto para este título.');
@@ -265,7 +287,7 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
     save();
   }
   const prox = lista?.all[res.goto];
-  if (prox) return play(it, prox[0], prox[1]);
+  if (prox) { window.CS_SEGUE = true; return play(it, prox[0], prox[1]); }
 };
 
 // ---------------- botão Voltar do controle ----------------

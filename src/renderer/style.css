@@ -353,3 +353,9 @@ html:not(.phone) .page>.catbar{margin-top:-40px}
 .pessoa:hover img,.pessoa:focus-visible img{transform:scale(1.06);border-color:#ff6b57}
 .pessoa b{font-size:13px;line-height:1.25}
 .pessoa small{font-size:12px;opacity:.55}
+
+/* escolha de qualidade */
+.qops{display:flex;gap:12px;margin-bottom:16px}
+.qop{width:150px;padding:18px 10px;border-radius:14px;border:2px solid #ffffff1f;background:#ffffff0a;color:inherit;font:inherit;cursor:pointer;display:flex;flex-direction:column;gap:6px}
+.qop b{font-size:22px}.qop small{font-size:12px;opacity:.6}
+.qop.ultima{border-color:#ff6b5799}.qop:hover,.qop:focus-visible{border-color:#ff6b57;background:#ff6b5722}

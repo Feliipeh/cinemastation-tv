@@ -455,7 +455,7 @@ public class PlayerActivity extends AppCompatActivity {
         player.play();
         lastPos = -1; run = 0; good = position;
         handler.postDelayed(watch, 2000);
-        handler.postDelayed(timeout, 25000);   // 4K demora mais para começar
+        handler.postDelayed(timeout, 15000);
     }
 
     // fim do episódio: conta 8 segundos e vai para o próximo

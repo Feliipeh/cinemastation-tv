@@ -67,7 +67,28 @@ async function tvInfo(it, force) {
 }
 const epList = seasons => seasons.flatMap(([sn, n, ini = 1]) => Array.from({ length: n }, (_, i) => [sn, ini + i]));
 // o Stremio divide esses animes em outras temporadas: acha o mesmo episódio pela data de lançamento
+// pergunta a qualidade antes de começar; no próximo episódio vale a mesma escolha
+const e4k = l => /2160|\b4k\b|\buhd\b/i.test(l);
+const addon4k = (nome, url) => { try { return /4k|uhd|2160/i.test(`${nome} ${new URL(url).hostname}`); } catch { return false; } };
+let QUAL = localStorage.getItem('cs:qual') || '4k';
+function qualidade(continua) {
+  if (continua) return Promise.resolve(QUAL);
+  if (document.querySelector('.ask.qual')) return Promise.resolve(null);
+  return new Promise(res => {
+    const fim = v => { d.remove(); if (v) { QUAL = v; localStorage.setItem('cs:qual', v); } res(v); };
+    const op = (v, nome, info) => el('button', { class: 'qop' + (QUAL === v ? ' ultima' : ''), onclick: () => fim(v) }, el('b', {}, nome), el('small', {}, info));
+    const d = el('div', { class: 'ask qual' }, el('div', { class: 'askbox' }, el('p', {}, 'Em qual qualidade?'), el('div', { class: 'qops' }, op('4k', '4K', 'Melhor imagem'), op('hd', 'Full HD', 'Abre mais rápido')), el('button', { class: 'btn ghost', onclick: () => fim(null) }, 'Cancelar')));
+    document.body.append(d); d.querySelector('.ultima').focus();
+  });
+}
 async function idEp(it, imdb, s, e) {
+  const chave = `cs:idep:${imdb}:${s}:${e}`, salvo = localStorage.getItem(chave);
+  if (salvo) return salvo;   // já descobriu antes: não baixa a lista da série de novo
+  const id = await buscaIdEp(it, imdb, s, e);
+  if (id) localStorage.setItem(chave, id);
+  return id || `${imdb}:${s}:${e}`;
+}
+async function buscaIdEp(it, imdb, s, e) {
   const padrao = `${imdb}:${s}:${e}`;
   await tvInfo(it);
   try {
@@ -81,7 +102,7 @@ async function idEp(it, imdb, s, e) {
     const min = Math.min(...vids.map(x => x.d)), iguais = vids.filter(x => x.d === min).map(x => x.v).sort((a, b) => a.season - b.season || a.episode - b.episode);
     const v = iguais[Math.min(eps.filter(x => x.air_date === dia && x.episode_number < e).length, iguais.length - 1)];
     return v ? `${imdb}:${v.season}:${v.episode}` : padrao;
-  } catch { return padrao; }
+  } catch { return ''; }
 }
 function seriesProg(key) { const info = ST.tvinfo[key], seen = epCount(key), total = info?.total || 0; return { seen, total, complete: total > 0 && seen >= total, pct: total ? Math.min(1, seen / total) : 0 }; }
 function seasonProg(key, sn) { const n = ST.tvinfo[key]?.seasons.find(x => x[0] === sn)?.[1] || 0; let seen = 0; Object.keys(ST.eps[key] || {}).forEach(k => { if (+k.split(':')[0] === sn) seen++; }); return { seen, n }; }
@@ -486,13 +507,37 @@ async function pedirIA(q) {
   AI.found = []; AI.msg = ''; go('ai');
   if (await API.aiHasKey()) aiAsk();
 }
-// atores e diretores cujo nome bate com o que foi digitado
-function achaPessoas(q, lista, temTitulo) {
+// atores e diretores: aceita só o sobrenome e nomes com erro de digitação
+function distancia(a, b) {   // letras trocadas de lugar contam como um erro só
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 0; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+const votos = p => (p.known_for || []).reduce((s, k) => s + (k.vote_count || 0), 0);
+function filtraPessoas(q, lista, comErro) {
   const a = limpa(q), ps = a.split(' ');
-  if (a.length < 3) return [];
-  return (lista || []).filter(p => p.profile_path && (p.known_for_department === 'Acting' || p.known_for_department === 'Directing')
-    && (temTitulo ? limpa(p.name) === a : ps.every(w => limpa(p.name).split(' ').some(n => n.startsWith(w)))))
-    .sort((x, y) => (limpa(y.name) === a) - (limpa(x.name) === a) || (y.popularity || 0) - (x.popularity || 0)).slice(0, 6);
+  const bate = (w, n) => n.startsWith(w) || (comErro && w.length > 4 && distancia(w, n) <= (w.length > 7 ? 2 : 1));
+  const vistos = new Set();
+  const l = lista.filter(p => !vistos.has(p.id) && vistos.add(p.id) && p.profile_path && (p.known_for_department === 'Acting' || p.known_for_department === 'Directing')
+    && ps.every(w => limpa(p.name).split(' ').some(n => bate(w, n))));
+  l.sort((x, y) => (limpa(y.name) === a) - (limpa(x.name) === a) || votos(y) - votos(x));
+  const topo = Math.max(0, ...l.map(votos));
+  return l.filter(p => limpa(p.name) === a || votos(p) >= topo * 0.05).slice(0, 6);   // tira os desconhecidos de mesmo sobrenome
+}
+async function achaPessoas(q, temTitulo) {
+  const a = limpa(q), ps = a.split(' ');
+  if (a.length < 3 || ps.length > 4) return [];
+  const busca = async (t, page = 1) => (await T('/search/person', { query: t, page }).catch(() => ({}))).results || [];
+  const direto = filtraPessoas(q, await busca(q), false);
+  if (direto.length || temTitulo) return direto;
+  // nada com o texto exato: procura por partes do nome e compara as parecidas
+  const partes = [...new Set(ps.filter(w => w.length > 2).flatMap(w => [w, w.slice(0, 5), w.slice(0, 4)]))];
+  const achados = await Promise.all(partes.flatMap(t => [busca(t, 1), busca(t, 2)]));
+  return filtraPessoas(q, achados.flat(), true);
 }
 function fileiraPessoas(lista) {
   const cargo = p => p.known_for_department === 'Directing' ? (p.gender === 1 ? 'Diretora' : 'Diretor') : (p.gender === 1 ? 'Atriz' : 'Ator');
@@ -504,12 +549,13 @@ function pageSearch() {
   const q = QUERY, pg = gridPage('Resultados para "' + q + '"', 'Filmes, séries, animes e pessoas', []); pg.querySelector('.empty')?.remove();
   const atual = () => pg.isConnected && PAGE === 'search' && QUERY === q;
   const botaoIA = () => el('div', { style: 'text-align:center;padding:24px' }, el('button', { class: 'btn ghost', onclick: () => pedirIA(q) }, '✦  Pedir à IA com esse texto'));
-  Promise.all([T('/search/multi', { query: q }), T('/search/person', { query: q }).catch(() => ({}))]).then(async ([r, ps]) => {
+  T('/search/multi', { query: q }).then(async r => {
     if (!atual()) return;
     if (r.error) return pg.append(el('div', { class: 'empty' }, 'Não consegui buscar agora (' + r.error + ').'), botaoIA());
     const achados = (r.results || []).filter(x => x.media_type !== 'person'), nomes = achados.filter(x => ehNome(q, x));
     const temTitulo = nomes.some(x => [x.title, x.name, x.original_title, x.original_name].some(t => limpa(t) === limpa(q)));
-    const pessoas = achaPessoas(q, ps.results, temTitulo);
+    const pessoas = await achaPessoas(q, temTitulo);
+    if (!atual()) return;
     if (pessoas.length) pg.append(fileiraPessoas(pessoas));
     if (!nomes.length && pessoas.length) return pg.append(botaoIA());
     if (!nomes.length) {   // não é nome de título (ou está escrito errado): a IA resolve
