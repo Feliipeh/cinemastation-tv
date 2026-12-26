@@ -184,7 +184,15 @@ function row(title, loader, o = {}) {
   run();
   return sec;
 }
-const list = async (ep, p, type) => { const r = await T(ep, p); if (r.error) throw new Error(r.error); return (r.results || []).filter(x => x.media_type !== 'person' && (x.poster_path || window.__mock)).map(x => norm(x, type || x.media_type)); };
+// recomendações: produções indianas e turcas só aparecem para quem já assiste (2 títulos ou mais)
+const regiao = l => (/^(hi|ta|te|ml|kn|bn|mr|pa|gu)$/.test(l) ? 'in' : l === 'tr' ? 'tr' : '');
+function doMeuGosto(itens) {
+  const n = {};
+  new Set([...Object.keys(ST.seen), ...ST.list, ...Object.keys(ST.progress)]).forEach(k => { const g = regiao(ST.items[k]?.lang); if (g) n[g] = (n[g] || 0) + 1; });
+  return itens.filter(x => { const g = regiao(x.original_language || x.lang); return !g || n[g] >= 2; });
+}
+const ehRecomendacao = (ep, p) => /^\/(trending|discover)\/|\/(recommendations|similar)$/.test(ep) && !(p?.with_original_language || p?.with_cast || p?.with_crew || p?.with_people);
+const list = async (ep, p, type) => { const r = await T(ep, p); if (r.error) throw new Error(r.error); return (ehRecomendacao(ep, p) ? doMeuGosto(r.results || []) : r.results || []).filter(x => x.media_type !== 'person' && (x.poster_path || window.__mock)).map(x => norm(x, type || x.media_type)); };
 function stars(value, onChange, cls = '') {
   const fill = el('div', { class: 'fill' }, '★★★★★'), box = el('div', { class: 'stars ' + cls }, '★★★★★', fill);
   const set = v => { fill.style.width = (v / 5 * 100) + '%'; };
@@ -582,7 +590,7 @@ async function openDetails(it, mode) {
       fillSel(); const start = nextEp(it.key); sel.value = ST.eps[it.key] && start ? start.s : (info.seasons[0]?.[0] ?? 1); sel.onchange = load; renderProg(); label(); load();
     });
   }
-  const recs = (d.recommendations?.results || []).filter(x => x.poster_path || window.__mock).slice(0, 12).map(x => norm(x, it.type));
+  const recs = doMeuGosto(d.recommendations?.results || []).filter(x => x.poster_path || window.__mock).slice(0, 12).map(x => norm(x, it.type));
   if (recs.length) { const mr = el('div', { class: 'minirow' }); recs.forEach(r => { const c = card(r); c.onclick = () => openDetails(r); mr.append(c); }); extra.append(el('div', { class: 'sect' }, el('h3', {}, 'Títulos semelhantes'), mr)); }
 }
 
@@ -1206,7 +1214,7 @@ async function endScreen(it, s, e, prog) {
       el('div', { class: 'stats' }, `Esse é o seu filme nº ${total + 1} no diário. ${CAT[it.key]?.runtime ? '' : ''}`), el('div', { class: 'endacts' }, done, el('button', { class: 'btn ghost', onclick: () => saveTicketPng({ ...ticket, rating }) }, 'Salvar ingresso'), el('button', { class: 'btn ghost', onclick: () => { E.classList.add('hidden'); E.innerHTML = ''; } }, 'Agora não')))),
     el('div', { class: 'nextup' }, el('h3', {}, 'Para a próxima sessão'), recs)));
   const r = await T(`/${it.type}/${it.id}/recommendations`);
-  (r.results || []).filter(x => x.poster_path || window.__mock).slice(0, 8).forEach(x => { const c = card(norm(x, it.type)); c.onclick = () => { E.classList.add('hidden'); E.innerHTML = ''; openDetails(norm(x, it.type)); }; recs.append(c); });
+  doMeuGosto(r.results || []).filter(x => x.poster_path || window.__mock).slice(0, 8).forEach(x => { const c = card(norm(x, it.type)); c.onclick = () => { E.classList.add('hidden'); E.innerHTML = ''; openDetails(norm(x, it.type)); }; recs.append(c); });
   if (!recs.children.length) recs.parentElement.remove();
 }
 
