@@ -41,6 +41,23 @@ public class PlayerActivity extends AppCompatActivity {
     }
     private final Runnable timeout = () -> next();
 
+    // fonte quebrada pula direto para o final: só vale como "cheguei ao fim" se o vídeo vinha tocando
+    private long lastPos = -1, run = 0, good = 0;
+    private boolean jumped() {
+        long d = player.getDuration(), p = player.getCurrentPosition(), step = p - lastPos;
+        run = lastPos < 0 || step < -1000 || step > 8000 ? 0 : run + Math.max(0, step);
+        lastPos = p;
+        boolean bad = d > 0 && p >= d * 0.9 && run < Math.min(60000, (long) (d * 0.3));
+        if (!bad && p > 0) good = p;
+        return bad;
+    }
+    private final Runnable watch = new Runnable() {
+        @Override public void run() {
+            if (player != null && player.getPlaybackState() == Player.STATE_READY) jumped();
+            handler.postDelayed(this, 2000);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -427,12 +444,17 @@ public class PlayerActivity extends AppCompatActivity {
                     if (seg > 0 && (seg < min || (max > 0 && seg > max))) { handler.removeCallbacks(timeout); view.post(() -> next()); return; }   // não é o filme
                     handler.removeCallbacks(timeout); tried = 0;
                 }
-                if (state == Player.STATE_ENDED) ended();
+                if (state == Player.STATE_ENDED) {
+                    if (jumped()) { Toast.makeText(PlayerActivity.this, "A fonte falhou.", Toast.LENGTH_SHORT).show(); view.post(() -> next()); }
+                    else ended();
+                }
             }
         });
         player.setMediaItem(new MediaItem.Builder().setUri(s.optString("url")).setSubtitleConfigurations(subs).build(), position);
         player.prepare();
         player.play();
+        lastPos = -1; run = 0; good = position;
+        handler.postDelayed(watch, 2000);
         handler.postDelayed(timeout, 25000);   // 4K demora mais para começar
     }
 
@@ -473,11 +495,12 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void release() {
         handler.removeCallbacks(timeout);
+        handler.removeCallbacks(watch);
         if (sheet != null && sheet.isShowing()) sheet.dismiss();
         if (player == null) return;
         for (androidx.media3.common.Tracks.Group g : player.getCurrentTracks().getGroups())
             if (g.getType() == androidx.media3.common.C.TRACK_TYPE_TEXT && g.isSelected()) textLang = g.getTrackFormat(0).language;
-        if (player.getCurrentPosition() > 0) position = player.getCurrentPosition();
+        if (player.getCurrentPosition() > 0) position = jumped() ? good : player.getCurrentPosition();   // salto: volta ao último ponto bom
         if (player.getDuration() > 0) duration = player.getDuration();
         player.release();
         player = null;
