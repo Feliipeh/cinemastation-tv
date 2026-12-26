@@ -51,17 +51,41 @@ const epKey = (s, e) => `${s}:${e}`;
 const epSeen = (key, s, e) => !!(ST.eps[key] && ST.eps[key][epKey(s, e)]);
 const epCount = key => Object.keys(ST.eps[key] || {}).length;
 async function tvInfo(it, force) {
-  const c = ST.tvinfo[it.key]; if (c && !force && Date.now() - c.t < 3 * 86400e3) return c;
+  const c = ST.tvinfo[it.key]; if (c && c.v === 2 && !force && Date.now() - c.t < 3 * 86400e3) return c;
   const d = await T(`/tv/${it.id}`); if (d.error) return c || null;
   const last = d.last_episode_to_air;   // só conta episódios já lançados
-  const seasons = (d.seasons || []).filter(s => s.season_number > 0).map(s => { let n = s.episode_count || 0; if (last) { if (s.season_number > last.season_number) n = 0; else if (s.season_number === last.season_number) n = Math.min(n, last.episode_number); } return [s.season_number, n]; }).filter(x => x[1] > 0);
-  const info = { t: Date.now(), seasons, total: seasons.reduce((a, [, n]) => a + n, 0), status: d.status || '' }; ST.tvinfo[it.key] = info; save(); return info;
+  const todas = (d.seasons || []).filter(s => s.season_number > 0);
+  // animes longos (One Piece) contam os episódios direto: a temporada 20 começa no 878, não no 1
+  const atual = todas.find(s => s.season_number === last?.season_number), continua = !!atual && last.episode_number > (atual.episode_count || 0);
+  let antes = 0;
+  const seasons = todas.map(s => {
+    let n = s.episode_count || 0; const ini = continua ? antes + 1 : 1; antes += n;
+    if (last) { if (s.season_number > last.season_number) n = 0; else if (s.season_number === last.season_number) n = Math.max(0, Math.min(n, last.episode_number - ini + 1)); }
+    return [s.season_number, n, ini];
+  }).filter(x => x[1] > 0);
+  const info = { v: 2, t: Date.now(), continua, seasons, total: seasons.reduce((a, [, n]) => a + n, 0), status: d.status || '' }; ST.tvinfo[it.key] = info; save(); return info;
+}
+const epList = seasons => seasons.flatMap(([sn, n, ini = 1]) => Array.from({ length: n }, (_, i) => [sn, ini + i]));
+// o Stremio divide esses animes em outras temporadas: acha o mesmo episódio pela data de lançamento
+async function idEp(it, imdb, s, e) {
+  const padrao = `${imdb}:${s}:${e}`;
+  await tvInfo(it);
+  if (!ST.tvinfo[it.key]?.continua) return padrao;
+  try {
+    const [t, m] = await Promise.all([T(`/tv/${it.id}/season/${s}`), fetch(`https://v3-cinemeta.strem.io/meta/series/${imdb}.json`).then(r => r.json())]);
+    const eps = t.episodes || [], dia = eps.find(x => x.episode_number === e)?.air_date;
+    if (!dia) return padrao;
+    const vids = (m.meta?.videos || []).filter(v => v.season > 0 && v.released).map(v => ({ v, d: Math.abs(Date.parse(String(v.released).slice(0, 10)) - Date.parse(dia)) })).filter(x => x.d <= 864e5);
+    const min = Math.min(...vids.map(x => x.d)), iguais = vids.filter(x => x.d === min).map(x => x.v).sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const v = iguais[Math.min(eps.filter(x => x.air_date === dia && x.episode_number < e).length, iguais.length - 1)];
+    return v ? `${imdb}:${v.season}:${v.episode}` : padrao;
+  } catch { return padrao; }
 }
 function seriesProg(key) { const info = ST.tvinfo[key], seen = epCount(key), total = info?.total || 0; return { seen, total, complete: total > 0 && seen >= total, pct: total ? Math.min(1, seen / total) : 0 }; }
 function seasonProg(key, sn) { const n = ST.tvinfo[key]?.seasons.find(x => x[0] === sn)?.[1] || 0; let seen = 0; Object.keys(ST.eps[key] || {}).forEach(k => { if (+k.split(':')[0] === sn) seen++; }); return { seen, n }; }
 function nextEp(key) {
   const info = ST.tvinfo[key]; if (!info) return { s: 1, e: 1 };
-  const all = info.seasons.flatMap(([sn, n]) => Array.from({ length: n }, (_, i) => [sn, i + 1])), seen = ST.eps[key] || {}; let last = -1; all.forEach(([sn, e], i) => { if (seen[epKey(sn, e)]) last = i; });
+  const all = epList(info.seasons), seen = ST.eps[key] || {}; let last = -1; all.forEach(([sn, e], i) => { if (seen[epKey(sn, e)]) last = i; });
   for (let i = last + 1; i < all.length; i++) if (!seen[epKey(...all[i])]) return { s: all[i][0], e: all[i][1] };
   for (let i = 0; i < all.length; i++) if (!seen[epKey(...all[i])]) return { s: all[i][0], e: all[i][1] };
   return null;
@@ -609,17 +633,17 @@ async function openDetails(it, mode) {
       const renderProg = () => { const p = seriesProg(it.key); progBox.innerHTML = ''; progBox.append(el('div', { style: 'margin-bottom:10px' }, el('b', {}, p.complete ? 'Série completa!' : `${p.seen}/${p.total} episódios assistidos`), el('div', { class: 'lbar', style: 'margin-top:6px' }, el('i', { style: `width:${p.pct * 100}%` })))); };
       const fillSel = () => { const cur = sel.value; sel.innerHTML = ''; info.seasons.forEach(([sn, n]) => { const sp = seasonProg(it.key, sn); sel.append(el('option', { value: sn }, `Temporada ${sn} · ${sp.seen}/${n}${sp.seen >= n ? ' ✓' : ''}`)); }); if (cur) sel.value = cur; };
       const load = async () => {
-        eps.innerHTML = ''; const sn = +sel.value, count = info.seasons.find(x => x[0] === sn)?.[1] || 0, r = await T(`/tv/${it.id}/season/${sn}`);
+        eps.innerHTML = ''; const sn = +sel.value, [, count = 0, ini = 1] = info.seasons.find(x => x[0] === sn) || [], r = await T(`/tv/${it.id}/season/${sn}`);
         (r.episodes || []).forEach(e => {
-          const aired = e.episode_number <= count, seen = epSeen(it.key, sn, e.episode_number);
+          const aired = e.episode_number < ini + count, seen = epSeen(it.key, sn, e.episode_number);
           const chk = el('button', { class: 'epchk' + (seen ? ' on' : ''), title: 'Marcar como visto', onclick: ev => { ev.stopPropagation(); markEps(it, [[sn, e.episode_number]], !epSeen(it.key, sn, e.episode_number)); refreshAll(); } }, '✓');
           eps.append(el('div', { class: 'ep' + (seen ? ' seen' : '') + (aired ? '' : ' unaired'), onclick: () => { if (!aired) return toast('Esse episódio ainda não foi lançado'); closeModal(); play(it, sn, e.episode_number); } }, el('div', { class: 'n' }, e.episode_number), el('div', { class: 'still', style: e.still_path ? `background-image:url(${IMG(e.still_path, 'w300')})` : '' }), el('div', { class: 'd' }, el('b', {}, e.name), el('small', {}, e.overview || ''), el('small', {}, aired ? (e.runtime ? e.runtime + ' min' : '') : 'Em breve')), aired ? chk : null));
         });
       };
       const label = () => { const n = nextEp(it.key); playBtn.textContent = ST.eps[it.key] && n ? `▶  Continuar T${n.s}E${n.e}` : '▶  Assistir'; seenBtn.classList.toggle('on', !!ST.seen[it.key]); seenBtn.textContent = ST.seen[it.key] ? '✓ Já vi' : 'Marcar como visto'; };
       const refreshAll = () => { renderProg(); fillSel(); load(); label(); };
-      tools.append(el('button', { onclick: () => { const sn = +sel.value, n = info.seasons.find(x => x[0] === sn)?.[1] || 0; markEps(it, Array.from({ length: n }, (_, i) => [sn, i + 1]), seasonProg(it.key, sn).seen < n); refreshAll(); } }, '✓ Marcar/desmarcar temporada'),
-        el('button', { onclick: () => { markEps(it, info.seasons.flatMap(([sn, n]) => Array.from({ length: n }, (_, i) => [sn, i + 1])), !seriesProg(it.key).complete); refreshAll(); } }, 'Marcar/desmarcar série inteira'));
+      tools.append(el('button', { onclick: () => { const sn = +sel.value, t = info.seasons.filter(x => x[0] === sn); markEps(it, epList(t), seasonProg(it.key, sn).seen < (t[0]?.[1] || 0)); refreshAll(); } }, '✓ Marcar/desmarcar temporada'),
+        el('button', { onclick: () => { markEps(it, epList(info.seasons), !seriesProg(it.key).complete); refreshAll(); } }, 'Marcar/desmarcar série inteira'));
       fillSel(); const start = nextEp(it.key); sel.value = ST.eps[it.key] && start ? start.s : (info.seasons[0]?.[0] ?? 1); sel.onchange = load; renderProg(); label(); load();
     });
   }
@@ -691,7 +715,7 @@ let wv = null;
 const mkWebview = src => { $('#wv')?.remove(); const w = document.createElement('webview'); w.id = 'wv'; w.setAttribute('partition', PROFILE?.legacy ? 'persist:stremio' : 'persist:stremio-' + (PROFILE?.id || 'x')); w.setAttribute('allowpopups', ''); $('#player').append(w); w.src = src; return w; };
 async function listaEps(it, s) {
   await tvInfo(it);
-  const all = (ST.tvinfo[it.key]?.seasons || []).flatMap(([sn, n]) => Array.from({ length: n }, (_, i) => [sn, i + 1]));
+  const all = epList(ST.tvinfo[it.key]?.seasons || []);
   const r = await T(`/tv/${it.id}/season/${s}`).catch(() => ({})), nome = {};
   (r.episodes || []).forEach(x => { nome[x.episode_number] = x.name; });
   return { all, labels: all.map(([sn, n]) => `T${sn} E${n}` + (sn === s && nome[n] ? ` · ${nome[n].slice(0, 28)}` : '')) };
@@ -706,7 +730,7 @@ async function play(it, s = 1, e = 1) {
   if (ROOM && !ROOM.applying) return roomPlay(it, s, e);   // dentro de uma sala, escolher um título abre para todos
   toast('Abrindo no Stremio...');
   const r = await API.stream({ type: it.type, tmdbId: it.id });
-  const web = r.imdb ? (it.type === 'tv' ? `https://web.stremio.com/#/detail/series/${r.imdb}/${r.imdb}:${s}:${e}` : `https://web.stremio.com/#/detail/movie/${r.imdb}/${r.imdb}`) : `https://web.stremio.com/#/search?search=${encodeURIComponent(it.title)}`;
+  const web = r.imdb ? (it.type === 'tv' ? `https://web.stremio.com/#/detail/series/${r.imdb}/${await idEp(it, r.imdb, s, e)}` : `https://web.stremio.com/#/detail/movie/${r.imdb}/${r.imdb}`) : `https://web.stremio.com/#/search?search=${encodeURIComponent(it.title)}`;
   if (!r.imdb) toast('Não achei o código IMDb — abri a busca do Stremio.');
   openPlayer(it, web, s, e, false);
 }

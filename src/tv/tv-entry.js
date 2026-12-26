@@ -243,7 +243,7 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   if (!r.imdb) return say('Não achei o código IMDb deste título.');
   const bases = await addonsList(); if (!bases) return;
   say('Procurando fontes…');
-  const type = it.type === 'tv' ? 'series' : 'movie', id = it.type === 'tv' ? `${r.imdb}:${s}:${e}` : r.imdb;
+  const type = it.type === 'tv' ? 'series' : 'movie', id = it.type === 'tv' ? await idEp(it, r.imdb, s, e) : r.imdb;
   const [streams, subs] = await Promise.all([ask(bases, 'stream', type, id), ask(bases, 'subtitles', type, id)]);
   const label = x => `${x.name || ''} ${x.title || x.description || ''} ${x.behaviorHints?.filename || ''}`;
   const ficha = await fichaDoFilme(it, s, e), titulos = (ficha.titles || [it.title]).join(' | ');
