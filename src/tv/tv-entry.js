@@ -379,6 +379,8 @@ addEventListener('DOMContentLoaded', () => {
     let l = c.filter(o => vert ? (s > 0 ? o.q.top >= r.bottom - 6 : o.q.bottom <= r.top + 6) : o.dx * s > 4 && o.q.top < r.bottom && o.q.bottom > r.top);
     const main = cur.closest('#main');
     if (vert && main && l.some(o => main.contains(o.e))) l = l.filter(o => main.contains(o.e));   // não pula para o menu no meio da página
+    const lado = cur.closest('#nav');
+    if (vert && lado && l.some(o => lado.contains(o.e))) l = l.filter(o => lado.contains(o.e));
     if (!l.length) l = c.filter(o => (vert ? o.dy : o.dx) * s > 4 && (vert || Math.abs(o.dy) < innerHeight / 4));
     if (!l.length) return;
     if (vert) {   // primeiro a linha mais próxima, depois o item mais alinhado

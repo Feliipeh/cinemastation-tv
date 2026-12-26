@@ -167,6 +167,10 @@ function wideCard(it, o = {}) {
   return el('div', { class: 'wcard', 'data-key': it.key, onclick: () => (o.pick ? o.pick(it) : openDetails(it)) }, pic, el('b', {}, it.title), el('small', {}, sub));
 }
 
+function top10Row() {
+  const sec = row('Top 10 filmes da semana', async () => (await list('/trending/movie/week', {}, 'movie')).slice(0, 10));
+  sec.classList.add('top10'); return sec;
+}
 function row(title, loader, o = {}) {
   const sc = el('div', { class: 'scroller' });
   const sec = el('section', { class: 'row fade' }, el('h2', {}, title), el('div', { class: 'rowwrap' },
@@ -311,10 +315,11 @@ const genreRows = (arr, type) => arr.map(([n, id]) => row(n, () => list(`/discov
 function pageHome(kind) {
   const hero = el('div', { class: 'hero' }), rows = el('div', { class: 'rows' });
   main.append(hero, rows); loadHero(kind, hero);
+  if (kind === 'all') main.append(el('button', { class: 'aibar', onclick: () => go('ai') }, el('span', {}, '✦  Pedir à IA: o que você quer assistir hoje?'), el('b', {}, 'Perguntar')));
   queueMicrotask(() => { if (kind !== 'tv') { drawHomeSagas(); loadSagas(); } });
   const sagas = kind === 'tv' ? null : el('section', { class: 'row', id: 'homesagas' });
   const cont = () => fromLib(Object.entries(ST.progress).filter(([, p]) => p.d && p.t / p.d > 0.02 && p.t / p.d < 0.93).sort((a, b) => b[1].at - a[1].at).map(([k]) => k)).filter(i => kind === 'all' || i.type === kind);
-  if (kind === 'all') rows.append(row('Episódios novos', novosEps, novoRow), row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), row('Minha lista', () => fromLib(ST.list).slice(0, 60)), sagas);
+  if (kind === 'all') rows.append(row('Episódios novos', novosEps, novoRow), row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), top10Row(), row('Minha lista', () => fromLib(ST.list).slice(0, 60)), sagas);
   const last = Object.entries(ST.seen).filter(([k]) => ST.items[k]?.type === 'movie').sort((a, b) => (b[1].date || '').localeCompare(a[1].date || ''))[0];
   if (kind === 'all') {
     rows.append(row('Em alta esta semana', () => list('/trending/all/week')), eraRow(), ...temas());
