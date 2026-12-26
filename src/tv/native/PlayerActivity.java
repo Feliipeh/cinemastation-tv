@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.view.*;
 import android.widget.*;
+import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.media3.common.*;
 import androidx.media3.datasource.*;
@@ -36,8 +37,7 @@ public class PlayerActivity extends AppCompatActivity {
         view.setResizeMode(mode == 3 ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
         float ratio = mode == 1 ? 16f / 9 : mode == 2 ? 2.39f : real;
         if (frame != null && ratio > 0) frame.setAspectRatio(ratio);
-        String name = new String[] { "original", "16:9", "cinema 21:9", "preencher" }[mode];
-        shape.setText("Imagem: " + name + (size.height > 0 ? " (" + size.width + "x" + size.height + ")" : ""));
+        shape.setText("Imagem");
     }
     private final Runnable timeout = () -> next();
 
@@ -53,15 +53,21 @@ public class PlayerActivity extends AppCompatActivity {
         } catch (Exception e) { finish(); return; }
         FrameLayout root = new FrameLayout(this);
         view = new PlayerView(this);
-        view.setShowSubtitleButton(true);
+        view.setShowSubtitleButton(false);
+        View gear = view.findViewById(androidx.media3.ui.R.id.exo_settings);
+        // some com a engrenagem padrão (o painel substitui); tamanho zero porque o player religa a visibilidade sozinho
+        if (gear != null) { gear.getLayoutParams().width = 0; gear.getLayoutParams().height = 0; gear.setPadding(0, 0, 0, 0); gear.setFocusable(false); }
         view.setShowNextButton(false);
         view.setShowPreviousButton(false);
         Button quality = new Button(this);
         quality.setText("Qualidade");
-        quality.setOnClickListener(v -> choose());
+        quality.setOnClickListener(v -> panel(QUAL));
+        Button audio = new Button(this);
+        audio.setText("Áudio");
+        audio.setOnClickListener(v -> panel(AUDIO));
         view.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);   // proporção original
         shape = new Button(this);
-        shape.setOnClickListener(v -> { mode = (mode + 1) % 4; applyShape(); });
+        shape.setOnClickListener(v -> panel(IMG));
         applyShape();
         android.widget.LinearLayout top = new android.widget.LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -93,12 +99,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (eps != null && eps.length() > 0) {
             Button list = new Button(this);
             list.setText("Episódios");
-            list.setOnClickListener(v -> {
-                String[] names = new String[eps.length()];
-                for (int i = 0; i < names.length; i++) names[i] = eps.optString(i);
-                new android.app.AlertDialog.Builder(this).setTitle("Episódios")
-                    .setSingleChoiceItems(names, ep, (dlg, i) -> { dlg.dismiss(); if (i != ep) { goTo = i; finish(); } }).show();
-            });
+            list.setOnClickListener(v -> panel(EPS));
             Button nextEp = new Button(this);
             nextEp.setText("Próximo ▸");
             nextEp.setOnClickListener(v -> { goTo = ep + 1; finish(); });
@@ -110,14 +111,15 @@ public class PlayerActivity extends AppCompatActivity {
             if (ep >= 0 && ep + 1 < eps.length()) top.addView(nextEp);
         }
         Button legenda = new Button(this);
-        legenda.setText("Legenda");
+        legenda.setText("Legendas");
         legenda.setTextColor(0xFFFFFFFF);
         legenda.setBackgroundResource(android.R.drawable.list_selector_background);
-        legenda.setOnClickListener(v -> subMenu());
+        legenda.setOnClickListener(v -> panel(SUBS));
+        top.addView(audio);
         top.addView(legenda);
-        top.addView(shape);
         top.addView(quality);
-        for (Button x : new Button[] { back, shape, quality }) { x.setBackgroundResource(android.R.drawable.list_selector_background); x.setTextColor(0xFFFFFFFF); }
+        top.addView(shape);
+        for (Button x : new Button[] { back, audio, shape, quality }) { x.setBackgroundResource(android.R.drawable.list_selector_background); x.setTextColor(0xFFFFFFFF); }
         androidx.media3.ui.DefaultTimeBar bar = view.findViewById(androidx.media3.ui.R.id.exo_progress);
         if (bar != null) { bar.setPlayedColor(0xFFFFFFFF); bar.setScrubberColor(0xFFFFFFFF); }
         view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> top.setVisibility(v));
@@ -139,16 +141,217 @@ public class PlayerActivity extends AppCompatActivity {
         view.getSubtitleView().setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subScale());
     }
 
-    private void subMenu() {
-        String[] op = { "Letra maior (" + Math.round(subScale() * 100) + "%)", "Letra menor",
-            "Legenda adiantada: atrasar (" + (delayMs / 1000f) + " s)", "Legenda atrasada: adiantar", "Zerar ajustes" };
-        new AlertDialog.Builder(this).setTitle("Legenda").setItems(op, (d, i) -> {
-            float sc = i == 0 ? subScale() + 0.1f : i == 1 ? subScale() - 0.1f : i == 4 ? 1f : subScale();
-            getSharedPreferences("cs", MODE_PRIVATE).edit().putFloat("subScale", Math.max(0.5f, Math.min(2.5f, sc))).apply();
-            applySubSize();
-            if (i >= 2) shiftSubs(i == 2 ? delayMs + 500 : i == 3 ? delayMs - 500 : 0);
-            else subMenu();
-        }).setNegativeButton("Fechar", null).show();
+    // ---------- painel: Áudio · Legendas · Qualidade · Imagem ----------
+    private static final int AUDIO = 0, SUBS = 1, QUAL = 2, IMG = 3, EPS = 4, SYNC = 5;
+    private AlertDialog sheet;
+    private LinearLayout tabs, list;
+    private boolean subsOff = false;
+
+    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private android.graphics.drawable.GradientDrawable round(int color, int radius) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(color); g.setCornerRadius(dp(radius));
+        return g;
+    }
+
+    // destaque no foco do controle remoto e no toque
+    private android.graphics.drawable.StateListDrawable focusable(int normal) {
+        android.graphics.drawable.StateListDrawable d = new android.graphics.drawable.StateListDrawable();
+        d.addState(new int[] { android.R.attr.state_focused }, round(0x55FFFFFF, 9));
+        d.addState(new int[] { android.R.attr.state_pressed }, round(0x44FFFFFF, 9));
+        d.addState(new int[] { }, round(normal, 9));
+        return d;
+    }
+
+    private TextView label(String text, float sp, int color) {
+        TextView t = new TextView(this);
+        t.setText(text); t.setTextSize(sp); t.setTextColor(color);
+        t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        return t;
+    }
+
+    private void panel(int tab) {
+        if (sheet == null || !sheet.isShowing()) {
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(dp(10), dp(8), dp(10), dp(10));
+            box.setBackground(round(0xF5121418, 18));
+            tabs = new LinearLayout(this);
+            box.addView(tabs, new LinearLayout.LayoutParams(-1, dp(48)));
+            View line = new View(this);
+            line.setBackgroundColor(0x22FFFFFF);
+            box.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
+            ScrollView scroll = new ScrollView(this);
+            list = new LinearLayout(this);
+            list.setOrientation(LinearLayout.VERTICAL);
+            list.setPadding(0, dp(6), 0, 0);
+            scroll.addView(list);
+            box.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            sheet = new AlertDialog.Builder(this).create();
+            sheet.setView(box, 0, 0, 0, 0);
+            sheet.show();
+            android.view.Window w = sheet.getWindow();
+            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+            w.setGravity(Gravity.BOTTOM | Gravity.END);
+            w.setLayout(Math.min(dp(500), m.widthPixels - dp(24)), Math.min(dp(430), m.heightPixels - dp(40)));
+            w.setDimAmount(0.25f);
+        }
+        fill(tab);
+    }
+
+    private void fill(int tab) {
+        tabs.removeAllViews();
+        list.removeAllViews();
+        if (tab == EPS) {
+            TextView t = label("Episódios", 19, 0xFFFFFFFF);
+            t.setPadding(dp(12), 0, 0, 0);
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            tabs.addView(t, new LinearLayout.LayoutParams(-1, -1));
+        } else {
+            String[] names = { "Áudio", "Legendas", "Qualidade", "Imagem" };
+            for (int i = 0; i < names.length; i++) {
+                final int which = i;
+                boolean on = i == (tab == SYNC ? SUBS : tab);
+                LinearLayout cell = new LinearLayout(this);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setGravity(Gravity.CENTER);
+                cell.setFocusable(true);
+                cell.setBackground(focusable(0));
+                TextView t = label(names[i], 15, on ? 0xFFFFFFFF : 0xFFA8A8A8);
+                t.setGravity(Gravity.CENTER);
+                cell.addView(t);
+                View mark = new View(this);
+                mark.setBackgroundColor(on ? 0xFFE50914 : 0);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(3));
+                lp.topMargin = dp(6);
+                cell.addView(mark, lp);
+                cell.setOnClickListener(v -> fill(which));
+                tabs.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
+            }
+        }
+        if (tab == AUDIO) trackRows(C.TRACK_TYPE_AUDIO);
+        else if (tab == SUBS) {
+            trackRows(C.TRACK_TYPE_TEXT);
+            row("Tamanho e sincronia ›", "", null, false, () -> fill(SYNC));
+        } else if (tab == QUAL) {
+            for (int i = 0; i < sources.length(); i++) {
+                final int n = i;
+                List<String> parts = new ArrayList<>(Arrays.asList(sources.optJSONObject(i).optString("name").split(" · ")));
+                String badge = parts.get(0).equals("Dublado") || parts.get(0).equals("Dual áudio") ? parts.remove(0) : null;
+                String main = parts.isEmpty() ? "Fonte " + (i + 1) : parts.remove(0);
+                row(main, android.text.TextUtils.join("  ·  ", parts), badge, i == index, () -> { sheet.dismiss(); index = n; tried = 0; open(); });
+            }
+        } else if (tab == IMG) {
+            String[] names = { "Original", "16:9", "Cinema 21:9", "Preencher a tela" };
+            for (int i = 0; i < names.length; i++) {
+                final int n = i;
+                row(names[i], i == 0 && size.height > 0 ? size.width + "x" + size.height : "", null, i == mode, () -> { mode = n; applyShape(); fill(IMG); });
+            }
+        } else if (tab == EPS) {
+            JSONArray eps = data.optJSONArray("eps");
+            int ep = data.optInt("ep", -1);
+            for (int i = 0; eps != null && i < eps.length(); i++) {
+                final int n = i;
+                row(eps.optString(i), "", null, i == ep, () -> { sheet.dismiss(); if (n != ep) { goTo = n; finish(); } });
+            }
+        } else {
+            row("‹ Legendas", "", null, false, () -> fill(SUBS));
+            row("Aumentar a letra", Math.round(subScale() * 100) + "%", null, false, () -> scaleSubs(subScale() + 0.1f));
+            row("Diminuir a letra", "", null, false, () -> scaleSubs(subScale() - 0.1f));
+            row("Atrasar a legenda", (delayMs / 1000f) + " s", null, false, () -> { sheet.dismiss(); shiftSubs(delayMs + 500); });
+            row("Adiantar a legenda", "", null, false, () -> { sheet.dismiss(); shiftSubs(delayMs - 500); });
+            row("Voltar ao padrão", "", null, false, () -> { scaleSubs(1f); if (delayMs != 0) { sheet.dismiss(); shiftSubs(0); } });
+        }
+        // foco na opção marcada, para o controle remoto
+        list.post(() -> {
+            for (int i = 0; i < list.getChildCount(); i++) if (list.getChildAt(i).isSelected()) { list.getChildAt(i).requestFocus(); return; }
+            if (list.getChildCount() > 0) list.getChildAt(0).requestFocus();
+        });
+    }
+
+    private void row(String title, String detail, String badge, boolean on, Runnable action) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(12), 0, dp(12), 0);
+        r.setFocusable(true);
+        r.setSelected(on);
+        r.setBackground(focusable(on ? 0x18FFFFFF : 0));
+        View dot = new View(this);
+        dot.setBackground(round(on ? 0xFFE50914 : 0, 5));
+        LinearLayout.LayoutParams d = new LinearLayout.LayoutParams(dp(8), dp(8));
+        d.rightMargin = dp(12);
+        r.addView(dot, d);
+        r.addView(label(title, 15, 0xFFFFFFFF), new LinearLayout.LayoutParams(-2, -2));
+        if (badge != null) {
+            TextView b = label(badge, 11, 0xFFFFFFFF);
+            b.setPadding(dp(8), dp(2), dp(8), dp(2));
+            b.setBackground(round(badge.equals("Dublado") ? 0xFF2E8B3D : 0xFF4A5A6E, 6));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, -2);
+            bp.leftMargin = dp(10);
+            r.addView(b, bp);
+        }
+        TextView info = label(detail, 13, 0xFFA8A8A8);
+        info.setGravity(Gravity.END);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, -2, 1);
+        ip.leftMargin = dp(10);
+        r.addView(info, ip);
+        r.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(44));
+        lp.bottomMargin = dp(2);
+        list.addView(r, lp);
+    }
+
+    private String trackName(Format f, int n) {
+        if (f.language == null || f.language.equals("und")) return f.label != null ? f.label : "Faixa " + n;
+        Locale br = new Locale("pt", "BR");
+        String name = Locale.forLanguageTag(f.language).getDisplayLanguage(br);
+        return name.isEmpty() ? f.language : name.substring(0, 1).toUpperCase(br) + name.substring(1);
+    }
+
+    private void trackRows(int type) {
+        if (player == null) return;
+        List<Tracks.Group> groups = new ArrayList<>();
+        List<Integer> spots = new ArrayList<>();
+        for (Tracks.Group g : player.getCurrentTracks().getGroups())
+            if (g.getType() == type)
+                for (int j = 0; j < g.length; j++) if (g.isTrackSupported(j)) { groups.add(g); spots.add(j); }
+        Map<String, Integer> total = new HashMap<>(), seen = new HashMap<>();
+        for (int i = 0; i < groups.size(); i++) {
+            String key = trackName(groups.get(i).getTrackFormat(spots.get(i)), i + 1);
+            total.put(key, total.containsKey(key) ? total.get(key) + 1 : 1);
+        }
+        boolean text = type == C.TRACK_TYPE_TEXT;
+        if (text) {
+            boolean any = false;
+            for (int i = 0; i < groups.size(); i++) any |= groups.get(i).isTrackSelected(spots.get(i));
+            row("Desativadas", "", null, !any, () -> {
+                subsOff = true;
+                player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
+                sheet.dismiss();
+            });
+        }
+        for (int i = 0; i < groups.size(); i++) {
+            Tracks.Group g = groups.get(i);
+            int j = spots.get(i);
+            String name = trackName(g.getTrackFormat(j), i + 1);
+            seen.put(name, seen.containsKey(name) ? seen.get(name) + 1 : 1);
+            row(total.get(name) > 1 ? name + " " + seen.get(name) : name, "", null, g.isTrackSelected(j), () -> {
+                if (text) subsOff = false;
+                player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setTrackTypeDisabled(type, false)
+                    .setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(), j)).build());
+                sheet.dismiss();
+            });
+        }
+        if (groups.isEmpty()) row("Nada disponível neste vídeo", "", null, false, () -> { });
+    }
+
+    private void scaleSubs(float v) {
+        getSharedPreferences("cs", MODE_PRIVATE).edit().putFloat("subScale", Math.max(0.5f, Math.min(2.5f, v))).apply();
+        applySubSize();
+        fill(SYNC);
     }
 
     // o player do Android não atrasa legenda: baixa o .srt, soma o atraso aos tempos e recarrega
@@ -205,7 +408,7 @@ public class PlayerActivity extends AppCompatActivity {
             http.setDefaultRequestProperties(m);
         }
         player = new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http))).build();
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setPreferredAudioLanguage("pt").setPreferredTextLanguage(textLang).build());
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setPreferredAudioLanguage("pt").setPreferredTextLanguage(textLang).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subsOff).build());
         applySubSize();
         List<MediaItem.SubtitleConfiguration> subs = new ArrayList<>();
         JSONArray list = data.optJSONArray("subs");
@@ -262,12 +465,6 @@ public class PlayerActivity extends AppCompatActivity {
         open();
     }
 
-    private void choose() {
-        String[] names = new String[sources.length()];
-        for (int i = 0; i < names.length; i++) names[i] = (i == index ? "● " : "") + sources.optJSONObject(i).optString("name");
-        new AlertDialog.Builder(this).setTitle("Qualidade").setItems(names, (d, i) -> { index = i; tried = 0; open(); }).show();
-    }
-
     private void fail() {
         setResult(RESULT_OK, new Intent().putExtra("failed", true));
         release();
@@ -276,6 +473,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void release() {
         handler.removeCallbacks(timeout);
+        if (sheet != null && sheet.isShowing()) sheet.dismiss();
         if (player == null) return;
         for (androidx.media3.common.Tracks.Group g : player.getCurrentTracks().getGroups())
             if (g.getType() == androidx.media3.common.C.TRACK_TYPE_TEXT && g.isSelected()) textLang = g.getTrackFormat(0).language;
@@ -297,7 +495,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
-        if (e.getKeyCode() == KeyEvent.KEYCODE_MENU) { if (e.getAction() == KeyEvent.ACTION_UP) choose(); return true; }
+        if (e.getKeyCode() == KeyEvent.KEYCODE_MENU) { if (e.getAction() == KeyEvent.ACTION_UP) panel(QUAL); return true; }
         return (e.getKeyCode() != KeyEvent.KEYCODE_BACK && view.dispatchKeyEvent(e)) || super.dispatchKeyEvent(e);
     }
 }
