@@ -238,22 +238,24 @@ const esperaCurta = (pedidos, serve) => new Promise(res => {
 });
 const ask = async (bases, kind, type, id, qual) => (await esperaCurta(bases.map(async u => {
   try {
-    const c = new AbortController(); setTimeout(() => c.abort(), 6000);
+    const c = new AbortController(); setTimeout(() => c.abort(), 8000);
     const r = await (await fetch(`${u.replace(/\/manifest\.json$/i, '')}/${kind}/${type}/${encodeURIComponent(id)}.json`, { signal: c.signal })).json();
     return (r[kind === 'stream' ? 'streams' : 'subtitles'] || []).map(x => ({ ...x, addon: new URL(u).hostname.split('.')[0] }));
   } catch { return []; }
-}), v => v.some(x => qual !== '4k' || e4k(`${x.name} ${x.title || x.description} ${x.behaviorHints?.filename}`)))).flat().filter(x => /^https?:\/\//i.test(x.url || ''));
+}), v => kind !== 'stream' && v.length > 0)).flat().filter(x => /^https?:\/\//i.test(x.url || ''));
 const rank = l => (/2160|\b4k\b|\buhd\b/i.test(l) ? 0 : /1080/.test(l) ? 1 : /720/.test(l) ? 2 : 3);   // 4K primeiro
 // 2 = dublado em português, 1 = dual/multi áudio (pode ter português), 0 = sem indicação
 const dubRank = l => {
   const s = String(l);
-  if (/dublad|\bdub(bed)?[ ._-]*(pt|br|por)\b|\bpt[ ._-]?br[ ._-]*dub|\bnacional\b/i.test(s)) return 2;
+  // 2 só com certeza: escrito no nome ou addon brasileiro de dublados
   if (/legendad/i.test(s)) return 0;
-  if (/🇧🇷|🇵🇹|portugu[eê]s|portuguese|\bpt[ ._-]?br\b/i.test(s) && !/\bsubs?\b|subtitle|\bleg\b/i.test(s)) return 2;
+  if (/dublad|\bdub(bed)?[ ._-]*(pt|br|por)\b|\bpt[ ._-]?br[ ._-]*dub|\bnacional\b|fenix[ ._-]?flix|mico[ ._-]?le[aã]o/i.test(s)) return 2;
+  // bandeira ou "portuguese" no nome muitas vezes é só legenda: fica como talvez
+  if (/🇧🇷|🇵🇹|portugu[eê]s|portuguese|\bpt[ ._-]?br\b/i.test(s) && !/\bsubs?\b|subtitle|\bleg\b/i.test(s)) return 1;
   if (/\bdual\b|multi[ ._-]?audio|\bmulti\b(?![ ._-]*subs?)/i.test(s) && !/hindi|tamil|telugu|🇮🇳|🇷🇺|🇮🇹|\brus\b|\bita\b/i.test(s)) return 1;
   return 0;
 };
-const dubName = d => d === 2 ? 'Dublado' : d === 1 ? 'Dual áudio' : '';
+const dubName = d => d === 2 ? 'Dublado' : d === 1 ? 'Talvez dublado' : '';
 window.TV_PLAY = async (it, s = 1, e = 1) => {
   const r = await window.api.stream({ type: it.type, tmdbId: it.id });
   if (!r.imdb) return say('Não achei o código IMDb deste título.');
@@ -265,11 +267,11 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   say('Procurando fontes…');
   const type = it.type === 'tv' ? 'series' : 'movie', id = it.type === 'tv' ? await idEp(it, r.imdb, s, e) : r.imdb;
   const [streams, subs] = await Promise.all([ask(bases, 'stream', type, id, q), ask(bases, 'subtitles', type, id)]);
-  const label = x => `${x.name || ''} ${x.title || x.description || ''} ${x.behaviorHints?.filename || ''}`;
+  const label = x => `${x.addon || ''} ${x.name || ''} ${x.title || x.description || ''} ${x.behaviorHints?.filename || ''}`;
   const ficha = await fichaDoFilme(it, s, e), titulos = (ficha.titles || [it.title]).join(' | ');
   const boas = streams.filter(x => !fonteErrada(label(x), titulos, ficha.year));
   const hd = boas.filter(x => !e4k(label(x)));
-  const sources = (q === 'hd' && hd.length ? hd : boas).sort((a, b) => (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || (localStorage.getItem('cs:audio') !== 'orig' ? dubRank(label(b)) - dubRank(label(a)) : 0) || rank(label(a)) - rank(label(b))).filter((x, i, l) => l.slice(0, i).filter(y => rank(label(y)) === rank(label(x)) && dubRank(label(y)) === dubRank(label(x))).length < 5).map(x => ({
+  const sources = (q === 'hd' && hd.length ? hd : boas).sort((a, b) => (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || (localStorage.getItem('cs:audio') !== 'orig' ? dubRank(label(b)) - dubRank(label(a)) : 0) || rank(label(a)) - rank(label(b))).filter((x, i, l) => l.slice(0, i).filter(y => y.addon === x.addon && rank(label(y)) === rank(label(x)) && dubRank(label(y)) === dubRank(label(x))).length < 3).map(x => ({
     url: x.url, headers: x.behaviorHints?.proxyHeaders?.request || {},
     name: [dubName(dubRank(label(x))), (label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.addon].filter(Boolean).join(' · ') }));
   if (!sources.length) return say('Nenhuma fonte com link direto para este título.');

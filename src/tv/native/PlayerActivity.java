@@ -256,7 +256,7 @@ public class PlayerActivity extends AppCompatActivity {
             for (int i = 0; i < sources.length(); i++) {
                 final int n = i;
                 List<String> parts = new ArrayList<>(Arrays.asList(sources.optJSONObject(i).optString("name").split(" · ")));
-                String badge = parts.get(0).equals("Dublado") || parts.get(0).equals("Dual áudio") ? parts.remove(0) : null;
+                String badge = parts.get(0).equals("Dublado") || parts.get(0).equals("Talvez dublado") ? parts.remove(0) : null;
                 String main = parts.isEmpty() ? "Fonte " + (i + 1) : parts.remove(0);
                 row(main, android.text.TextUtils.join("  ·  ", parts), badge, i == index, () -> { sheet.dismiss(); index = n; tried = 0; open(); });
             }
