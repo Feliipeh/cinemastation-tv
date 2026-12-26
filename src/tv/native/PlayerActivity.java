@@ -230,7 +230,7 @@ public class PlayerActivity extends AppCompatActivity {
         player.setMediaItem(new MediaItem.Builder().setUri(s.optString("url")).setSubtitleConfigurations(subs).build(), position);
         player.prepare();
         player.play();
-        handler.postDelayed(timeout, 15000);
+        handler.postDelayed(timeout, 25000);   // 4K demora mais para começar
     }
 
     // fim do episódio: conta 8 segundos e vai para o próximo
