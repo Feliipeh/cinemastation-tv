@@ -314,7 +314,7 @@ const TG = [['Drama', 18], ['Comédia', 35], ['Crime', 80], ['Animação', 16], 
 const genreRows = (arr, type) => arr.map(([n, id]) => row(n, () => list(`/discover/${type}`, { with_genres: id, sort_by: 'popularity.desc', 'vote_count.gte': 300 }, type)));
 // ---------- filtro por categoria em Filmes e Séries ----------
 const CATS = {
-  movie: GEN.map(([n, id]) => [n, id]),
+  get movie() { return GEN; },   // GEN é declarado mais abaixo no arquivo
   tv: [['Ação e aventura', 10759], ['Animação', 16], ['Comédia', 35], ['Crime', 80], ['Documentário', 99], ['Drama', 18], ['Família', 10751], ['Infantil', 10762], ['Mistério', 9648], ['Ficção e fantasia', 10765], ['Guerra e política', 10768], ['Faroeste', 37], ['Reality', 10764]],
 };
 const catSel = { movie: 0, tv: 0 };
