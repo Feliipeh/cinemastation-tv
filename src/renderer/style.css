@@ -334,3 +334,14 @@ html:not(.phone) #tabs a[data-page=list]::before{-webkit-mask-image:url("data:im
 html:not(.phone) #tabs a[data-page=ai]::before{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 3h16v14H10l-6 5z'/%3E%3C/svg%3E")}
 @media (max-height:700px){html:not(.phone) #tabs a{padding:5px 2px;gap:2px}html:not(.phone) #nav{gap:2px;padding-top:8px}html:not(.phone) #nav .logo{margin-bottom:0}}
 .phone .aibar{display:none}
+
+/* filtro por categoria */
+.catbar{display:flex;flex-wrap:wrap;gap:8px}
+.catbar button{padding:7px 14px;border-radius:30px;border:1px solid #ffffff26;background:#0e0d16cc;color:#e4e2f0;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.catbar button:hover{background:#ffffff1f}
+.catbar button.on{border-color:transparent;background:linear-gradient(135deg,#ff3d6e,#ffa24c);color:#fff;font-weight:700}
+#main>.catbar{position:absolute;top:18px;left:4vw;right:4vw;z-index:5}
+.page>.catbar{margin:0 4vw 18px}
+html:not(.phone) .page>.catbar{margin-top:-40px}
+.phone #main>.catbar{top:72px;flex-wrap:nowrap;overflow-x:auto}
+.phone .page>.catbar{flex-wrap:nowrap;overflow-x:auto}

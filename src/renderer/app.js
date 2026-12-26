@@ -312,9 +312,35 @@ async function loadHero(kind, host) {
 const MG = [['Ação', 28], ['Comédia', 35], ['Terror', 27], ['Ficção científica', 878], ['Drama', 18], ['Animação', 16], ['Suspense', 53], ['Romance', 10749], ['Documentário', 99]];
 const TG = [['Drama', 18], ['Comédia', 35], ['Crime', 80], ['Animação', 16], ['Ficção e fantasia', 10765], ['Documentário', 99]];
 const genreRows = (arr, type) => arr.map(([n, id]) => row(n, () => list(`/discover/${type}`, { with_genres: id, sort_by: 'popularity.desc', 'vote_count.gte': 300 }, type)));
+// ---------- filtro por categoria em Filmes e Séries ----------
+const CATS = {
+  movie: GEN.map(([n, id]) => [n, id]),
+  tv: [['Ação e aventura', 10759], ['Animação', 16], ['Comédia', 35], ['Crime', 80], ['Documentário', 99], ['Drama', 18], ['Família', 10751], ['Infantil', 10762], ['Mistério', 9648], ['Ficção e fantasia', 10765], ['Guerra e política', 10768], ['Faroeste', 37], ['Reality', 10764]],
+};
+const catSel = { movie: 0, tv: 0 };
+function barraCats(kind) {
+  const chip = (nome, id) => el('button', { class: catSel[kind] === id ? 'on' : '', onclick: () => { catSel[kind] = id; go(kind); } }, nome);
+  return el('div', { class: 'catbar' }, chip('Tudo', 0), ...CATS[kind].map(([n, id]) => chip(n, id)));
+}
+function paginaCategoria(kind) {
+  const [nome, id] = CATS[kind].find(c => c[1] === catSel[kind]);
+  const g = el('div', { class: 'grid' }), vistos = new Set();
+  let pagina = 1;
+  const mais = el('button', { class: 'btn ghost', style: 'display:block;margin:24px auto', onclick: () => carrega() }, 'Carregar mais');
+  const carrega = async () => {
+    mais.disabled = true; mais.textContent = 'Carregando…';
+    const items = await list(`/discover/${kind}`, { with_genres: id, sort_by: 'popularity.desc', 'vote_count.gte': 100, page: pagina }, kind).catch(() => []);
+    items.filter(i => !vistos.has(i.key) && vistos.add(i.key)).forEach(i => g.append(card(i, {})));
+    pagina++; mais.disabled = false; mais.textContent = items.length ? 'Carregar mais' : 'Tentar de novo';
+  };
+  main.append(el('div', { class: 'page fade' }, barraCats(kind), el('h1', {}, `${kind === 'tv' ? 'Séries' : 'Filmes'} · ${nome}`), g, mais));
+  carrega();
+}
 function pageHome(kind) {
+  if (kind !== 'all' && catSel[kind]) return paginaCategoria(kind);
   const hero = el('div', { class: 'hero' }), rows = el('div', { class: 'rows' });
   main.append(hero, rows); loadHero(kind, hero);
+  if (kind !== 'all') main.append(barraCats(kind));
   if (kind === 'all') main.append(el('button', { class: 'aibar', onclick: () => go('ai') }, el('span', {}, '✦  Pedir à IA: o que você quer assistir hoje?'), el('b', {}, 'Perguntar')));
   queueMicrotask(() => { if (kind !== 'tv') { drawHomeSagas(); loadSagas(); } });
   const sagas = kind === 'tv' ? null : el('section', { class: 'row', id: 'homesagas' });
