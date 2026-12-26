@@ -316,8 +316,9 @@ const genreRows = (arr, type) => arr.map(([n, id]) => row(n, () => list(`/discov
 const CATS = {
   get movie() { return GEN; },   // GEN é declarado mais abaixo no arquivo
   tv: [['Ação e aventura', 10759], ['Animação', 16], ['Comédia', 35], ['Crime', 80], ['Documentário', 99], ['Drama', 18], ['Família', 10751], ['Infantil', 10762], ['Mistério', 9648], ['Ficção e fantasia', 10765], ['Guerra e política', 10768], ['Faroeste', 37], ['Reality', 10764]],
+  anime: [['Ação', 'genre:Action'], ['Aventura', 'genre:Adventure'], ['Comédia', 'genre:Comedy'], ['Drama', 'genre:Drama'], ['Romance', 'genre:Romance'], ['Fantasia', 'genre:Fantasy'], ['Isekai', 'tag:Isekai'], ['Shounen', 'tag:Shounen'], ['Seinen', 'tag:Seinen'], ['Terror', 'genre:Horror'], ['Suspense', 'genre:Thriller'], ['Mistério', 'genre:Mystery'], ['Psicológico', 'genre:Psychological'], ['Ficção científica', 'genre:Sci-Fi'], ['Mecha', 'genre:Mecha'], ['Esportes', 'genre:Sports'], ['Sobrenatural', 'genre:Supernatural'], ['Cotidiano', 'genre:Slice of Life']],
 };
-const catSel = { movie: 0, tv: 0 };
+const catSel = { movie: 0, tv: 0, anime: 0 };
 function barraCats(kind) {
   const chip = (nome, id) => el('button', { class: catSel[kind] === id ? 'on' : '', onclick: () => { catSel[kind] = id; go(kind); } }, nome);
   return el('div', { class: 'catbar' }, chip('Tudo', 0), ...CATS[kind].map(([n, id]) => chip(n, id)));
@@ -327,13 +328,18 @@ function paginaCategoria(kind) {
   const g = el('div', { class: 'grid' }), vistos = new Set();
   let pagina = 1;
   const mais = el('button', { class: 'btn ghost', style: 'display:block;margin:24px auto', onclick: () => carrega() }, 'Carregar mais');
+  const busca = async () => {
+    if (kind !== 'anime') return list(`/discover/${kind}`, { with_genres: id, sort_by: 'popularity.desc', 'vote_count.gte': 100, page: pagina }, kind);
+    const r = await API.animeList(`cat:${id}:${pagina}`); if (r.error) throw new Error(r.error);
+    return mapAll(r.data.map(x => ({ ...x, src: r.source })));
+  };
   const carrega = async () => {
     mais.disabled = true; mais.textContent = 'Carregando…';
-    const items = await list(`/discover/${kind}`, { with_genres: id, sort_by: 'popularity.desc', 'vote_count.gte': 100, page: pagina }, kind).catch(() => []);
+    const items = await busca().catch(() => []);
     items.filter(i => !vistos.has(i.key) && vistos.add(i.key)).forEach(i => g.append(card(i, {})));
     pagina++; mais.disabled = false; mais.textContent = items.length ? 'Carregar mais' : 'Tentar de novo';
   };
-  main.append(el('div', { class: 'page fade' }, barraCats(kind), el('h1', {}, `${kind === 'tv' ? 'Séries' : 'Filmes'} · ${nome}`), g, mais));
+  main.append(el('div', { class: 'page fade' }, barraCats(kind), el('h1', {}, `${{ tv: 'Séries', movie: 'Filmes', anime: 'Animes' }[kind]} · ${nome}`), g, mais));
   carrega();
 }
 function pageHome(kind) {
@@ -442,12 +448,14 @@ function pageSearch() {
 }
 // ---------- aba IA ----------
 const AI = { q: '', found: [], busy: false, msg: '', onlyNew: false };   // fica na memória ao trocar de aba
-const AI_IDEAS = ['Ficção científica com futuro distópico', 'Suspense com final que vira tudo de cabeça para baixo', 'Algo leve para ver a dois', 'Filmes que parecem um sonho'];
+const AI_IDEAS = ['Ficção científica com futuro distópico', 'Suspense com final que vira tudo de cabeça para baixo', 'Algo leve para ver a dois', 'Filmes que parecem um sonho', 'Um anime de fantasia com um mundo bem construído'];
 async function aiFind(r) {
-  const type = r.tipo === 'tv' ? 'tv' : 'movie', yk = type === 'tv' ? 'first_air_date_year' : 'year';
-  let s = await T(`/search/${type}`, { query: r.titulo_original, [yk]: r.ano || '' });
-  if (!s.results?.length) s = await T(`/search/${type}`, { query: r.titulo_original });
-  const x = s.results?.[0]; return x ? { it: norm(x, type), why: r.motivo || '' } : null;
+  const tipo = r.tipo === 'tv' ? 'tv' : 'movie', japones = x => x.original_language === 'ja' && (x.genre_ids || []).includes(16);
+  const busca = async (t, ano) => (await T(`/search/${t}`, { query: r.titulo_original, [t === 'tv' ? 'first_air_date_year' : 'year']: ano || '' })).results || [];
+  const escolhe = l => (r.anime ? l.find(japones) : l[0]);   // anime: não pegar o live-action de mesmo nome
+  let t = tipo, x = escolhe(await busca(t, r.ano)) || escolhe(await busca(t));
+  if (!x && r.anime) { t = tipo === 'tv' ? 'movie' : 'tv'; x = escolhe(await busca(t)); }
+  return x ? { it: norm(x, t), why: r.motivo || '' } : null;
 }
 async function aiAsk(more) {
   if (AI.busy || !AI.q.trim()) return;
@@ -1556,7 +1564,8 @@ function buildHero(it, host) {
 }
 let alWarned = false;
 function pageAnime() {
-  const hero = el('div', { class: 'hero' }), rows = el('div', { class: 'rows' }); main.append(hero, rows);
+  if (catSel.anime) return paginaCategoria('anime');
+  const hero = el('div', { class: 'hero' }), rows = el('div', { class: 'rows' }); main.append(hero, rows, barraCats('anime'));
   const S = seasonInfo(), yr = new Date().getFullYear(), dd = items => { const s = new Set(); return items.filter(i => !s.has(i.key) && s.add(i.key)); }; ST.animeLists ||= {};
   const feed = kind => async () => {
     const c = ST.animeLists[kind]; if (c && Date.now() - c.t < 6 * 3600e3) return c.items;
