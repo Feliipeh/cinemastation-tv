@@ -70,11 +70,13 @@ const epList = seasons => seasons.flatMap(([sn, n, ini = 1]) => Array.from({ len
 async function idEp(it, imdb, s, e) {
   const padrao = `${imdb}:${s}:${e}`;
   await tvInfo(it);
-  if (!ST.tvinfo[it.key]?.continua) return padrao;
   try {
     const [t, m] = await Promise.all([T(`/tv/${it.id}/season/${s}`), fetch(`https://v3-cinemeta.strem.io/meta/series/${imdb}.json`).then(r => r.json())]);
     const eps = t.episodes || [], dia = eps.find(x => x.episode_number === e)?.air_date;
     if (!dia) return padrao;
+    // série comum: o Stremio tem o mesmo número na mesma data, então não muda nada
+    const igual = (m.meta?.videos || []).find(v => v.season === s && v.episode === e);
+    if (!ST.tvinfo[it.key]?.continua && igual && Math.abs(Date.parse(String(igual.released).slice(0, 10)) - Date.parse(dia)) <= 2 * 864e5) return padrao;
     const vids = (m.meta?.videos || []).filter(v => v.season > 0 && v.released).map(v => ({ v, d: Math.abs(Date.parse(String(v.released).slice(0, 10)) - Date.parse(dia)) })).filter(x => x.d <= 864e5);
     const min = Math.min(...vids.map(x => x.d)), iguais = vids.filter(x => x.d === min).map(x => x.v).sort((a, b) => a.season - b.season || a.episode - b.episode);
     const v = iguais[Math.min(eps.filter(x => x.air_date === dia && x.episode_number < e).length, iguais.length - 1)];
