@@ -355,7 +355,7 @@ function pageHome(kind) {
   const hero = el('div', { class: 'hero' }), rows = el('div', { class: 'rows' });
   main.append(hero, rows); loadHero(kind, hero);
   if (kind !== 'all') main.append(barraCats(kind));
-  if (kind === 'all') main.append(el('button', { class: 'aibar', onclick: () => go('ai') }, el('span', {}, '✦  Pedir à IA: o que você quer assistir hoje?'), el('b', {}, 'Perguntar')));
+  if (kind === 'all') main.append(el('button', { class: 'aibar', onclick: () => $('#sbtn').click() }, el('span', {}, '✦  Digite um nome ou descreva o que quer assistir'), el('b', {}, 'Buscar')));
   queueMicrotask(() => { if (kind !== 'tv') { drawHomeSagas(); loadSagas(); } });
   const sagas = kind === 'tv' ? null : el('section', { class: 'row', id: 'homesagas' });
   const cont = () => fromLib(Object.entries(ST.progress).filter(([, p]) => p.d && p.t / p.d > 0.02 && p.t / p.d < 0.93).sort((a, b) => b[1].at - a[1].at).map(([k]) => k)).filter(i => kind === 'all' || i.type === kind);
@@ -446,12 +446,44 @@ function gridPage(title, sub, items, extra, co) {
   main.append(pg); return pg;
 }
 const pageList = () => gridPage('Minha lista', `${ST.list.length} títulos para ver depois`, fromLib(ST.list), el('div', { class: 'tabsub' }, el('button', { class: 'btn red', onclick: () => go('night') }, 'Noite de Cinema — sortear um filme')), { onRemove: it => { toggleList(it); }, removeTitle: 'Tirar da lista' });
+// ---------- busca única: nome mostra o título e parecidos; pedido descrito vai para a IA ----------
+const limpa = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function ehNome(q, x) {
+  const a = limpa(q), palavras = a.split(' ').length;
+  const pedido = /^(filmes?|series?|animes?|algo|quero|queria|me |um |uma |sugest|recomend|parecid|tipo )/.test(a) || palavras > 6;
+  return [x.title, x.name, x.original_title, x.original_name].map(limpa).some(t => t && (t === a || (!pedido && a.length > 2 && (' ' + t).includes(' ' + a))));
+}
+let esperaIA;
+async function pedirIA(q) {
+  clearTimeout(esperaIA); AI.q = q;
+  if (AI.busy) { AI.outra = true; return go('ai'); }
+  AI.found = []; AI.msg = ''; go('ai');
+  if (await API.aiHasKey()) aiAsk();
+}
 function pageSearch() {
-  const pg = gridPage('Resultados para "' + QUERY + '"', 'Filmes e séries', []); pg.querySelector('.empty')?.remove();
-  T('/search/multi', { query: QUERY }).then(r => {
-    const items = (r.results || []).filter(x => x.media_type !== 'person').map(x => norm(x, x.media_type));
-    if (!items.length) return pg.append(el('div', { class: 'empty' }, r.error ? 'Não consegui buscar agora (' + r.error + ').' : 'Nenhum resultado.'));
-    const g = el('div', { class: 'grid' }); items.forEach(i => g.append(card(i))); pg.append(g);
+  clearTimeout(esperaIA);
+  const q = QUERY, pg = gridPage('Resultados para "' + q + '"', 'Filmes, séries e animes', []); pg.querySelector('.empty')?.remove();
+  const atual = () => pg.isConnected && PAGE === 'search' && QUERY === q;
+  const botaoIA = () => el('div', { style: 'text-align:center;padding:24px' }, el('button', { class: 'btn ghost', onclick: () => pedirIA(q) }, '✦  Pedir à IA com esse texto'));
+  T('/search/multi', { query: q }).then(async r => {
+    if (!atual()) return;
+    if (r.error) return pg.append(el('div', { class: 'empty' }, 'Não consegui buscar agora (' + r.error + ').'), botaoIA());
+    const achados = (r.results || []).filter(x => x.media_type !== 'person'), nomes = achados.filter(x => ehNome(q, x));
+    if (!nomes.length) {   // não é nome de título (ou está escrito errado): a IA resolve
+      pg.append(el('div', { class: 'empty' }, 'Procurando com a IA…'), botaoIA());
+      esperaIA = setTimeout(() => atual() && pedirIA(q), 1800);   // espera a pessoa terminar de digitar
+      return;
+    }
+    const exato = x => [x.title, x.name, x.original_title, x.original_name].some(t => limpa(t) === limpa(q));
+    nomes.sort((a, b) => exato(b) - exato(a) || (b.popularity || 0) - (a.popularity || 0));
+    const grade = itens => { const g = el('div', { class: 'grid' }); itens.forEach(i => g.append(card(i))); return g; };
+    pg.append(grade(nomes.map(x => norm(x, x.media_type))));
+    const base = nomes[0], rec = await T(`/${base.media_type}/${base.id}/recommendations`).catch(() => ({}));
+    if (!atual()) return;
+    const ja = new Set(nomes.map(x => x.id));
+    const parecidos = doMeuGosto(rec.results || []).filter(x => !ja.has(x.id) && (x.poster_path || window.__mock)).map(x => norm(x, x.media_type || base.media_type));
+    if (parecidos.length) pg.append(el('h1', {}, 'Parecidos com ' + (base.title || base.name)), grade(parecidos));
+    pg.append(botaoIA());
   });
 }
 // ---------- aba IA ----------
@@ -479,6 +511,7 @@ async function aiAsk(more) {
     }
   } catch (e) { AI.msg = 'Algo deu errado (' + e.message + ').'; }
   AI.busy = false; if (PAGE === 'ai') go('ai');
+  if (AI.outra) { AI.outra = false; aiAsk(); }   // chegou outro pedido enquanto a IA respondia
 }
 function aiKeyForm(pg) {
   const inp = el('input', { type: 'password', placeholder: 'cole aqui a chave do Gemini' });
@@ -494,9 +527,9 @@ async function pageAI() {
   if (!pg.isConnected) return;
   const inp = el('input', { placeholder: 'ex.: filme de ficção com futuro distópico', maxlength: '500', value: AI.q });
   inp.oninput = () => { AI.q = inp.value; };
-  inp.onkeydown = e => { if (e.key === 'Enter') aiAsk(); };
+  inp.onkeydown = e => { if (e.key === 'Enter' && AI.q.trim()) { QUERY = AI.q.trim(); go('search', QUERY); } };
   const only = el('input', { type: 'checkbox' }); only.checked = AI.onlyNew; only.onchange = () => { AI.onlyNew = only.checked; go('ai'); };
-  pg.append(el('div', { class: 'aibox' }, el('div', { class: 'airow' }, inp, el('button', { class: 'btn red', onclick: () => aiAsk() }, 'Recomendar')),
+  pg.append(el('div', { class: 'aibox' }, el('div', { class: 'airow' }, inp, el('button', { class: 'btn red', onclick: () => { if (AI.q.trim()) go('search', AI.q.trim()); } }, 'Buscar')),
     el('div', { class: 'aiopts' }, el('label', {}, only, ' Só o que ainda não vi'), el('button', { onclick: async () => { await API.aiSetKey(''); go('ai'); } }, 'Trocar chave'))));
   if (!AI.found.length && !AI.busy) pg.append(el('div', { class: 'tabsub aiideas' }, AI_IDEAS.map(t => el('button', { onclick: () => { AI.q = t; aiAsk(); } }, t))));
   const list = AI.found.filter(f => !AI.onlyNew || !ST.seen[f.it.key]);
@@ -1887,7 +1920,8 @@ async function start() {
   document.querySelectorAll('#tabs a').forEach(a => a.onclick = () => ST && go(a.dataset.page));
   document.querySelector('.logo').onclick = () => ST && go('home'); $('#gear').onclick = () => ST && go('diary');
   const sb = $('#searchbox'), sq = $('#sq'); let st;
-  $('#sbtn').onclick = () => { sb.classList.toggle('open'); if (sb.classList.contains('open')) sq.focus(); };
+  $('#sbtn').onclick = () => { sb.classList.toggle('open'); if (sb.classList.contains('open')) { sq.focus(); if (ST && !sq.value.trim()) go('ai'); } };
+  sq.onkeydown = e => { if (e.key === 'Enter' && sq.value.trim() && ST) { clearTimeout(st); go('search', sq.value.trim()); } };
   sq.oninput = () => { clearTimeout(st); st = setTimeout(() => sq.value.trim().length > 1 && ST && go('search', sq.value.trim()), 450); };
   sq.onblur = () => { if (!sq.value) sb.classList.remove('open'); };
   main.addEventListener('scroll', () => $('#nav').classList.toggle('solid', main.scrollTop > 30));
