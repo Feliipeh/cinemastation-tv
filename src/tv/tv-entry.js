@@ -280,7 +280,7 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   const lista = it.type === 'tv' ? await listaEps(it, s) : null, atual = lista ? lista.all.findIndex(x => x[0] === s && x[1] === e) : -1;
   const minimo = ficha.min || (it.type === 'movie' ? 1200 : 180);   // vídeo mais curto que isso não é o filme
   const res = await CsPlayer.play({ logo: await logoUrl(it), eps: lista?.labels || [], ep: atual, sources, start, title: it.title, min: minimo, max: ficha.max || 0, subs: [...subs.filter(x => /^(pob|por|pt)/i.test(x.lang)).slice(0, 6), ...subs.filter(x => /^en/i.test(x.lang)).slice(0, 2)].map(x => ({ url: x.url, lang: x.lang })) });
-  if (res.failed) return say('Nenhuma fonte abriu.');
+  if (res.failed) return say(`Nenhuma fonte abriu. ${res.why || ''}`);
   if (res.d >= minimo) {
     remember(it);
     if (res.t / res.d >= 0.9 && it.type !== 'tv') { delete ST.progress[it.key]; if (!ST.seen[it.key]) toggleSeen(it); }

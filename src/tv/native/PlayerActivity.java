@@ -39,7 +39,8 @@ public class PlayerActivity extends AppCompatActivity {
         if (frame != null && ratio > 0) frame.setAspectRatio(ratio);
         shape.setText("Imagem");
     }
-    private final Runnable timeout = () -> next();
+    private String motivo = "";
+    private final Runnable timeout = () -> { motivo = "demorou demais para abrir"; next(); };
 
     // fonte quebrada pula direto para o final: só vale como "cheguei ao fim" se o vídeo vinha tocando
     private long lastPos = -1, run = 0, good = 0;
@@ -437,11 +438,11 @@ public class PlayerActivity extends AppCompatActivity {
         view.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override public void onVideoSizeChanged(VideoSize v) { size = v; view.post(() -> applyShape()); }
-            @Override public void onPlayerError(PlaybackException e) { next(); }
+            @Override public void onPlayerError(PlaybackException e) { motivo = e.getErrorCodeName(); next(); }
             @Override public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) {
                     long seg = player.getDuration() / 1000, min = data.optLong("min"), max = data.optLong("max");
-                    if (seg > 0 && (seg < min || (max > 0 && seg > max))) { handler.removeCallbacks(timeout); view.post(() -> next()); return; }   // não é o filme
+                    if (seg > 0 && (seg < min || (max > 0 && seg > max))) { handler.removeCallbacks(timeout); motivo = "vídeo com duração errada"; view.post(() -> next()); return; }   // não é o filme
                     handler.removeCallbacks(timeout); tried = 0;
                 }
                 if (state == Player.STATE_ENDED) {
@@ -455,7 +456,7 @@ public class PlayerActivity extends AppCompatActivity {
         player.play();
         lastPos = -1; run = 0; good = position;
         handler.postDelayed(watch, 2000);
-        handler.postDelayed(timeout, 15000);
+        handler.postDelayed(timeout, 30000);   // na TV o vídeo demora mais para abrir
     }
 
     // fim do episódio: conta 8 segundos e vai para o próximo
@@ -488,7 +489,7 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void fail() {
-        setResult(RESULT_OK, new Intent().putExtra("failed", true));
+        setResult(RESULT_OK, new Intent().putExtra("failed", true).putExtra("why", sources.length() + " fonte(s), última: " + motivo));
         release();
         super.finish();
     }
