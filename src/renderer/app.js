@@ -486,15 +486,32 @@ async function pedirIA(q) {
   AI.found = []; AI.msg = ''; go('ai');
   if (await API.aiHasKey()) aiAsk();
 }
+// atores e diretores cujo nome bate com o que foi digitado
+function achaPessoas(q, lista, temTitulo) {
+  const a = limpa(q), ps = a.split(' ');
+  if (a.length < 3) return [];
+  return (lista || []).filter(p => p.profile_path && (p.known_for_department === 'Acting' || p.known_for_department === 'Directing')
+    && (temTitulo ? limpa(p.name) === a : ps.every(w => limpa(p.name).split(' ').some(n => n.startsWith(w)))))
+    .sort((x, y) => (limpa(y.name) === a) - (limpa(x.name) === a) || (y.popularity || 0) - (x.popularity || 0)).slice(0, 6);
+}
+function fileiraPessoas(lista) {
+  const cargo = p => p.known_for_department === 'Directing' ? (p.gender === 1 ? 'Diretora' : 'Diretor') : (p.gender === 1 ? 'Atriz' : 'Ator');
+  return el('div', { class: 'pessoas' }, lista.map(p => el('button', { class: 'pessoa', title: 'Ver os filmes de ' + p.name, onclick: () => openPerson(p.id, p.name, null, p.known_for_department === 'Directing' ? 'dir' : 'act') },
+    el('img', { src: IMG(p.profile_path, 'w185'), alt: '' }), el('b', {}, p.name), el('small', {}, cargo(p)))));
+}
 function pageSearch() {
   clearTimeout(esperaIA);
-  const q = QUERY, pg = gridPage('Resultados para "' + q + '"', 'Filmes, séries e animes', []); pg.querySelector('.empty')?.remove();
+  const q = QUERY, pg = gridPage('Resultados para "' + q + '"', 'Filmes, séries, animes e pessoas', []); pg.querySelector('.empty')?.remove();
   const atual = () => pg.isConnected && PAGE === 'search' && QUERY === q;
   const botaoIA = () => el('div', { style: 'text-align:center;padding:24px' }, el('button', { class: 'btn ghost', onclick: () => pedirIA(q) }, '✦  Pedir à IA com esse texto'));
-  T('/search/multi', { query: q }).then(async r => {
+  Promise.all([T('/search/multi', { query: q }), T('/search/person', { query: q }).catch(() => ({}))]).then(async ([r, ps]) => {
     if (!atual()) return;
     if (r.error) return pg.append(el('div', { class: 'empty' }, 'Não consegui buscar agora (' + r.error + ').'), botaoIA());
     const achados = (r.results || []).filter(x => x.media_type !== 'person'), nomes = achados.filter(x => ehNome(q, x));
+    const temTitulo = nomes.some(x => [x.title, x.name, x.original_title, x.original_name].some(t => limpa(t) === limpa(q)));
+    const pessoas = achaPessoas(q, ps.results, temTitulo);
+    if (pessoas.length) pg.append(fileiraPessoas(pessoas));
+    if (!nomes.length && pessoas.length) return pg.append(botaoIA());
     if (!nomes.length) {   // não é nome de título (ou está escrito errado): a IA resolve
       pg.append(el('div', { class: 'empty' }, 'Procurando com a IA…'), botaoIA());
       esperaIA = setTimeout(() => atual() && pedirIA(q), 1800);   // espera a pessoa terminar de digitar
@@ -504,6 +521,7 @@ function pageSearch() {
     nomes.sort((a, b) => exato(b) - exato(a) || (b.popularity || 0) - (a.popularity || 0));
     const grade = itens => { const g = el('div', { class: 'grid' }); itens.forEach(i => g.append(card(i))); return g; };
     pg.append(grade(nomes.map(x => norm(x, x.media_type))));
+    if (pessoas.length && !temTitulo) return pg.append(botaoIA());
     const base = nomes[0], rec = await T(`/${base.media_type}/${base.id}/recommendations`).catch(() => ({}));
     if (!atual()) return;
     const ja = new Set(nomes.map(x => x.id));

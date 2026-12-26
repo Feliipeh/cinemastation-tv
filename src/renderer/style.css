@@ -345,3 +345,11 @@ html:not(.phone) #tabs a[data-page=ai]::before{-webkit-mask-image:url("data:imag
 html:not(.phone) .page>.catbar{margin-top:-40px}
 .phone #main>.catbar{top:72px;flex-wrap:nowrap;overflow-x:auto}
 .phone .page>.catbar{flex-wrap:nowrap;overflow-x:auto}
+
+/* atores e diretores na busca */
+.pessoas{display:flex;gap:18px;overflow-x:auto;margin:0 4vw;padding:6px 0 22px}
+.pessoa{flex:0 0 112px;display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;padding:6px 2px;color:inherit;font:inherit;text-align:center;cursor:pointer}
+.pessoa img{width:92px;height:92px;border-radius:50%;object-fit:cover;object-position:50% 20%;background:#ffffff10;border:2px solid #ffffff14;transition:transform .15s,border-color .15s;margin-bottom:4px}
+.pessoa:hover img,.pessoa:focus-visible img{transform:scale(1.06);border-color:#ff6b57}
+.pessoa b{font-size:13px;line-height:1.25}
+.pessoa small{font-size:12px;opacity:.55}
