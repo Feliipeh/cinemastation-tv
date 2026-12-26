@@ -226,6 +226,16 @@ const ask = async (bases, kind, type, id) => (await Promise.all(bases.map(async 
   } catch { return []; }
 }))).flat().filter(x => /^https?:\/\//i.test(x.url || ''));
 const rank = l => (/2160|\b4k\b|\buhd\b/i.test(l) ? 0 : /1080/.test(l) ? 1 : /720/.test(l) ? 2 : 3);   // 4K primeiro
+// 2 = dublado em português, 1 = dual/multi áudio (pode ter português), 0 = sem indicação
+const dubRank = l => {
+  const s = String(l);
+  if (/dublad|\bdub(bed)?[ ._-]*(pt|br|por)\b|\bpt[ ._-]?br[ ._-]*dub|\bnacional\b/i.test(s)) return 2;
+  if (/legendad/i.test(s)) return 0;
+  if (/🇧🇷|portugu[eê]s|portuguese|\bpt[ ._-]?br\b/i.test(s) && !/\bsubs?\b|subtitle|\bleg\b/i.test(s)) return 2;
+  if (/\bdual\b|multi[ ._-]?audio|\bmulti\b(?![ ._-]*subs?)/i.test(s) && !/hindi|tamil|telugu|🇮🇳|🇷🇺|🇮🇹|\brus\b|\bita\b/i.test(s)) return 1;
+  return 0;
+};
+const dubName = d => d === 2 ? 'Dublado' : d === 1 ? 'Dual áudio' : '';
 window.TV_PLAY = async (it, s = 1, e = 1) => {
   const r = await window.api.stream({ type: it.type, tmdbId: it.id });
   if (!r.imdb) return say('Não achei o código IMDb deste título.');
@@ -235,9 +245,9 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   const [streams, subs] = await Promise.all([ask(bases, 'stream', type, id), ask(bases, 'subtitles', type, id)]);
   const label = x => `${x.name || ''} ${x.title || x.description || ''} ${x.behaviorHints?.filename || ''}`;
   const ficha = await fichaDoFilme(it, s, e), titulos = (ficha.titles || [it.title]).join(' | ');
-  const sources = streams.filter(x => !fonteErrada(label(x), titulos, ficha.year)).sort((a, b) => rank(label(a)) - rank(label(b))).filter((x, i, l) => l.slice(0, i).filter(y => rank(label(y)) === rank(label(x))).length < 5).map(x => ({
+  const sources = streams.filter(x => !fonteErrada(label(x), titulos, ficha.year)).sort((a, b) => (localStorage.getItem('cs:audio') !== 'orig' ? dubRank(label(b)) - dubRank(label(a)) : 0) || rank(label(a)) - rank(label(b))).filter((x, i, l) => l.slice(0, i).filter(y => rank(label(y)) === rank(label(x)) && dubRank(label(y)) === dubRank(label(x))).length < 5).map(x => ({
     url: x.url, headers: x.behaviorHints?.proxyHeaders?.request || {},
-    name: [(label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.addon].filter(Boolean).join(' · ') }));
+    name: [dubName(dubRank(label(x))), (label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.addon].filter(Boolean).join(' · ') }));
   if (!sources.length) return say('Nenhuma fonte com link direto para este título.');
   const pr = ST.progress[it.key];
   const start = pr && pr.d && pr.t / pr.d < 0.95 && (it.type !== 'tv' || (pr.s === s && pr.e === e)) ? pr.t : 0;
