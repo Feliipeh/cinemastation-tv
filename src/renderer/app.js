@@ -81,6 +81,15 @@ function qualidade(continua) {
     document.body.append(d); d.querySelector('.ultima').focus();
   });
 }
+// guarda a fonte que funcionou em cada série, para o próximo episódio já começar por ela
+const resDe = l => (String(l).match(/2160p?|1080p?|720p?|480p?|4k/i) || [''])[0].toLowerCase().replace('p', '');
+function lembraFonte(key, q, m) { if (m) localStorage.setItem('cs:fonte:' + key, JSON.stringify({ ...m, q })); }
+function lembrada(key, q, m) {   // 2 = mesmo pacote, 1 = mesmo addon e mesmo tipo, 0 = outra
+  let f; try { f = JSON.parse(localStorage.getItem('cs:fonte:' + key)); } catch {}
+  if (!f || f.q !== q) return 0;   // trocou entre 4K e Full HD: não vale
+  if ((f.bg && m.bg === f.bg && m.addon === f.addon) || (f.hash && m.hash === f.hash)) return 2;
+  return ['addon', 'res', 'dub', 'torrent'].every(k => m[k] === f[k]) ? 1 : 0;
+}
 async function idEp(it, imdb, s, e) {
   const chave = `cs:idep:${imdb}:${s}:${e}`, salvo = localStorage.getItem(chave);
   if (salvo) return salvo;   // já descobriu antes: não baixa a lista da série de novo

@@ -551,7 +551,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     public void finish() {
         release();
-        setResult(RESULT_OK, new Intent().putExtra("t", position).putExtra("d", duration).putExtra("goto", goTo));
+        setResult(RESULT_OK, new Intent().putExtra("t", position).putExtra("d", duration).putExtra("goto", goTo).putExtra("fonte", duration > 0 ? index : -1));
         super.finish();
     }
 

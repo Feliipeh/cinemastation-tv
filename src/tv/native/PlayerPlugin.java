@@ -7,7 +7,7 @@ import com.getcapacitor.annotation.*;
 
 @CapacitorPlugin(name = "CsPlayer")
 public class PlayerPlugin extends Plugin {
-    static final int SHELL = 18;   // aumente quando mudar código Java: o app baixa o APK novo sozinho
+    static final int SHELL = 19;   // aumente quando mudar código Java: o app baixa o APK novo sozinho
 
     @PluginMethod
     public void shell(PluginCall call) { JSObject o = new JSObject(); o.put("v", SHELL); call.resolve(o); }
@@ -47,6 +47,7 @@ public class PlayerPlugin extends Plugin {
         o.put("failed", d != null && d.getBooleanExtra("failed", false));
         o.put("why", d == null ? null : d.getStringExtra("why"));
         o.put("goto", d == null ? -1 : d.getIntExtra("goto", -1));
+        o.put("fonte", d == null ? -1 : d.getIntExtra("fonte", -1));
         call.resolve(o);
     }
 }
