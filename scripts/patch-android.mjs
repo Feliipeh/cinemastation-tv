@@ -21,6 +21,12 @@ const dr = path.join(root, 'android/app/src/main/res/drawable'); fs.mkdirSync(dr
 fs.copyFileSync(path.join(root, 'assets/banner.png'), path.join(dr, 'banner.png'));
 console.log('AndroidManifest ajustado para Android TV / Google TV');
 
+// ícone do app: o logo do CinemaStation no lugar do padrão do Capacitor
+fs.copyFileSync(path.join(root, 'src/renderer/icon.png'), path.join(dr, 'cs_icon.png'));
+x = x.replace(/android:(icon|roundIcon)="[^"]*"/g, 'android:$1="@drawable/cs_icon"');
+if (!x.includes('@drawable/cs_icon')) throw new Error('Não consegui trocar o ícone no AndroidManifest.xml');
+fs.writeFileSync(man, x);
+
 // tela "larga" (1600 px), para os itens não ficarem gigantes na TV
 const act = path.join(root, 'android/app/src/main/java/com/cinemastation/tv/MainActivity.java');
 fs.writeFileSync(act, `package com.cinemastation.tv;
