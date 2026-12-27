@@ -38,6 +38,7 @@ function paint(d, it) {
 }
 const applyCover = key => document.querySelectorAll(`[data-key="${key}"] .poster`).forEach(d => paint(d, CAT[key] || ST.items[key]));
 function refreshBadges(key) {
+  pintaSelos();
   document.querySelectorAll(`.card[data-key="${key}"]`).forEach(c => {
     const s = ST.seen[key]; c.querySelector('.cbadge').textContent = s ? '✓' : '';
     let st = c.querySelector('.cstars'); if (s?.rating) { if (!st) c.append(st = el('div', { class: 'cstars' })); st.textContent = '★ ' + s.rating; } else st?.remove();
@@ -139,7 +140,7 @@ function markEps(it, list, on) {
 }
 async function playNext(it) { await tvInfo(it); const n = nextEp(it.key) || { s: 1, e: 1 }; play(it, n.s, n.e); }
 const lastEpTs = k => Math.max(0, ...Object.values(ST.eps[k] || {}));
-const contSeries = async () => { const l = Object.keys(ST.eps).filter(k => ST.items[k]?.type === 'tv').sort((a, b) => lastEpTs(b) - lastEpTs(a)).map(k => ST.items[k]); await Promise.all(l.map(i => tvInfo(i))); return l.filter(i => !seriesProg(i.key).complete); };
+const contSeries = async () => { await atualizaNovos().catch(() => {}); const l = Object.keys(ST.eps).filter(k => ST.items[k]?.type === 'tv').sort((a, b) => lastEpTs(b) - lastEpTs(a)).map(k => ST.items[k]); await Promise.all(l.map(i => tvInfo(i))); return l.filter(i => !seriesProg(i.key).complete); };
 const nextRow = { make: (i, o) => wideCard(i, o), pick: it => playNext(it), label: it => { const n = nextEp(it.key); return n ? `▶ T${n.s}E${n.e}` : ''; } };
 
 // ---------- arrastar fileiras com o botão esquerdo ----------
@@ -198,6 +199,7 @@ function card(it, o = {}) {
         cardBtn('edit', 'Editar capa', () => openDetails(it, 'cover')),
         o.onRemove ? cardBtn('remove', o.removeTitle || 'Remover', () => o.onRemove(it)) : null))));
   if (o.label) { const lb = o.label(it); if (lb) c.append(el('div', { class: 'cnext' }, lb)); }
+  selo(c, it.key);
   return c;
 }
 // arte horizontal: de preferência um backdrop que já venha com o nome do título
@@ -223,7 +225,9 @@ function wideCard(it, o = {}) {
   if (ratio) pic.append(el('div', { class: 'wprog' }, el('i', { style: `width:${ratio * 100}%` })));
   let sub = it.year || '';
   if (it.type === 'tv') { const n = o.label ? nextEp(it.key) : pr?.s ? pr : nextEp(it.key); if (n) sub = `T${n.s} E${n.e}`; }
-  return el('div', { class: 'wcard', 'data-key': it.key, onclick: () => (o.pick ? o.pick(it) : openDetails(it)) }, pic, el('b', {}, it.title), el('small', {}, sub));
+  const w = el('div', { class: 'wcard', 'data-key': it.key, onclick: () => (o.pick ? o.pick(it) : openDetails(it)) }, pic, el('b', {}, it.title), el('small', {}, sub));
+  selo(w, it.key);
+  return w;
 }
 
 function top10Row() {
@@ -292,31 +296,29 @@ function tirarDaFileira(it) {
   volta();
 }
 const juntoRow = { make: (i, o) => { const p = ST.progress[i.key]; return p?.d && p.t / p.d > 0.02 && p.t / p.d < 0.93 || i.type === 'movie' ? wideCard(i, o) : wideCard(i, { ...o, ...nextRow }); }, onRemove: tirarDaFileira, removeTitle: 'Remover de Continuar assistindo' };
-// ---------- aviso de episódio novo das séries que a pessoa está assistindo ----------
-const chaveNovo = k => `cs:novo:${PROFILE.id}:${k}`;
-const avisados = new Set(), fichasNovas = {};
-async function novosEps() {
-  const chaves = [...new Set([...Object.keys(ST.eps), ...Object.keys(ST.progress)])].filter(k => ST.items[k]?.type === 'tv' && !ST.items[k].src);
-  const achados = await Promise.all(chaves.map(async k => {
-    const d = await (fichasNovas[k] ||= T(`/tv/${ST.items[k].id}`).catch(() => null)), u = d?.last_episode_to_air;
-    if (!u?.air_date) return null;
-    const dias = (Date.now() - new Date(u.air_date + 'T00:00:00')) / 864e5, ep = `${u.season_number}-${u.episode_number}`;
-    if (dias < 0 || dias > 21 || epSeen(k, u.season_number, u.episode_number) || localStorage.getItem(chaveNovo(k)) === ep) return null;
-    return { it: ST.items[k], u, ep };
-  }));
-  const l = achados.filter(Boolean).sort((a, b) => b.u.air_date.localeCompare(a.u.air_date));
-  l.forEach(n => { novoInfo[n.it.key] = n; });
-  const ineditos = l.filter(n => !avisados.has(n.it.key + n.ep));
-  ineditos.forEach(n => avisados.add(n.it.key + n.ep));
-  if (ineditos.length) toast(ineditos.length === 1 ? `Saiu episódio novo de ${ineditos[0].it.title}` : `Saíram episódios novos em ${ineditos.length} séries que você assiste`);
-  return l.map(n => n.it);
+// ---------- episódio novo: selo na capa das séries e animes que a pessoa está assistindo ----------
+const novoInfo = {}, fichasNovas = {};
+const temNovo = k => !!novoInfo[k] && !epSeen(k, novoInfo[k].s, novoInfo[k].e);
+function selo(card, key) {
+  const alvo = card.classList.contains('wcard') ? card.querySelector('.wpic') : card, atual = alvo.querySelector('.cnovo');
+  if (!temNovo(key)) return atual?.remove();
+  if (!atual) alvo.append(el('div', { class: 'cnovo', title: `Episódio novo: T${novoInfo[key].s} E${novoInfo[key].e}` }, 'NOVO'));
 }
-const novoInfo = {};
-const novoRow = {
-  make: (i, o) => wideCard(i, o), pick: it => playNext(it),
-  label: it => { const n = novoInfo[it.key]; return n ? `NOVO · T${n.u.season_number} E${n.u.episode_number}` : ''; },
-  onRemove: it => { localStorage.setItem(chaveNovo(it.key), novoInfo[it.key]?.ep || ''); go(PAGE); }, removeTitle: 'Dispensar aviso',
-};
+const pintaSelos = () => document.querySelectorAll('.card[data-key], .wcard[data-key]').forEach(c => selo(c, c.dataset.key));
+async function atualizaNovos() {
+  const chaves = [...new Set([...Object.keys(ST.eps), ...Object.keys(ST.progress)])].filter(k => ST.items[k]?.type === 'tv');
+  await Promise.all(chaves.map(async k => {
+    let f = fichasNovas[k];
+    if (!f || Date.now() - f.t > 3600e3) f = fichasNovas[k] = { t: Date.now(), d: T(`/tv/${ST.items[k].id}`).catch(() => null) };
+    const u = (await f.d)?.last_episode_to_air; if (!u?.air_date) return;
+    const dias = (Date.now() - new Date(u.air_date + 'T00:00:00')) / 864e5;
+    if (dias < 0 || dias > 21 || epSeen(k, u.season_number, u.episode_number)) return void delete novoInfo[k];
+    novoInfo[k] = { s: u.season_number, e: u.episode_number };
+    // a série já em dia volta para "Continuar assistindo" quando sai episódio
+    if (!epList(ST.tvinfo[k]?.seasons || []).some(([s, e]) => s === u.season_number && e === u.episode_number)) { await tvInfo(ST.items[k], true); checkSeriesDone(ST.items[k]); }
+  }));
+  pintaSelos();
+}
 function removeProgress(it) {
   const prev = ST.progress[it.key]; delete ST.progress[it.key]; save(); document.querySelectorAll(`.card[data-key="${it.key}"] .cprog`).forEach(c => c.remove());
   toast('Removido de "Continuar assistindo"', () => { ST.progress[it.key] = prev; save(); if (['home', 'tv', 'movie'].includes(PAGE)) go(PAGE); }); if (['home', 'tv', 'movie'].includes(PAGE)) go(PAGE);
@@ -363,6 +365,7 @@ function go(page, q) {
   const tabKey = page === 'night' ? 'list' : page;
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.page === tabKey)); $('#gear').classList.toggle('on', ['diary', 'retro', 'trophies'].includes(page));
   main.innerHTML = '';
+  atualizaNovos().catch(() => {});
   ({ anime: pageAnime, night: pageNight, retro: pageRetro, trophies: pageTrophies, home: () => pageHome('all'), tv: () => pageHome('tv'), movie: () => pageHome('movie'), list: pageList, diary: pageDiary, search: pageSearch, ai: pageAI }[page])();
 }
 async function loadHero(kind, host) {
@@ -422,7 +425,7 @@ function pageHome(kind) {
   queueMicrotask(() => { if (kind !== 'tv') { drawHomeSagas(); loadSagas(); } });
   const sagas = kind === 'tv' ? null : el('section', { class: 'row', id: 'homesagas' });
   const cont = () => fromLib(Object.entries(ST.progress).filter(([, p]) => p.d && p.t / p.d > 0.02 && p.t / p.d < 0.93).sort((a, b) => b[1].at - a[1].at).map(([k]) => k)).filter(i => kind === 'all' || i.type === kind);
-  if (kind === 'all') rows.append(row('Episódios novos', novosEps, novoRow), row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), top10Row(), row('Minha lista', () => fromLib(ST.list).slice(0, 60)), sagas);
+  if (kind === 'all') rows.append(row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), top10Row(), row('Minha lista', () => fromLib(ST.list).slice(0, 60)), sagas);
   const last = Object.entries(ST.seen).filter(([k]) => ST.items[k]?.type === 'movie').sort((a, b) => (b[1].date || '').localeCompare(a[1].date || ''))[0];
   if (kind === 'all') {
     rows.append(row('Em alta esta semana', () => list('/trending/all/week')), eraRow(), ...temas(3));
@@ -432,7 +435,7 @@ function pageHome(kind) {
   } else if (kind === 'movie') {
     rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), sagas, row('Populares agora', () => list('/movie/popular', {}, 'movie')), eraRow(), ...temas(3), row('Em cartaz', () => list('/movie/now_playing', {}, 'movie')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG, 'movie'));
   } else {
-    rows.append(row('Episódios novos', novosEps, novoRow), row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('No ar', () => list('/tv/on_the_air', {}, 'tv')), row('Mais bem avaliadas', () => list('/tv/top_rated', {}, 'tv')), ...genreRows(TG, 'tv'));
+    rows.append(row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('No ar', () => list('/tv/on_the_air', {}, 'tv')), row('Mais bem avaliadas', () => list('/tv/top_rated', {}, 'tv')), ...genreRows(TG, 'tv'));
   }
 }
 // ---------- vitrine: de volta para os anos 90 e 2000 ----------

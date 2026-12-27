@@ -374,3 +374,7 @@ html:not(.phone) .page>.catbar{margin-top:-40px}
 .qop{width:150px;padding:18px 10px;border-radius:14px;border:2px solid #ffffff1f;background:#ffffff0a;color:inherit;font:inherit;cursor:pointer;display:flex;flex-direction:column;gap:6px}
 .qop b{font-size:22px}.qop small{font-size:12px;opacity:.6}
 .qop.ultima{border-color:#ff6b5799}.qop:hover,.qop:focus-visible{border-color:#ff6b57;background:#ff6b5722}
+
+/* selo de episódio novo */
+.cnovo{position:absolute;top:8px;left:8px;background:#e11d48;color:#fff;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:800;letter-spacing:.5px;box-shadow:0 2px 8px #0009;z-index:4;pointer-events:none}
+.cbadge:not(:empty)~.cnovo{left:36px}
