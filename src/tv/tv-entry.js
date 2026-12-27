@@ -242,7 +242,8 @@ const ask = async (bases, kind, type, id, qual) => (await esperaCurta(bases.map(
     const r = await (await fetch(`${u.replace(/\/manifest\.json$/i, '')}/${kind}/${type}/${encodeURIComponent(id)}.json`, { signal: c.signal })).json();
     return (r[kind === 'stream' ? 'streams' : 'subtitles'] || []).map(x => ({ ...x, addon: new URL(u).hostname.split('.')[0] }));
   } catch { return []; }
-}), v => kind !== 'stream' && v.length > 0)).flat().filter(x => /^https?:\/\//i.test(x.url || ''));
+}), v => kind !== 'stream' && v.length > 0)).flat().filter(x => /^https?:\/\//i.test(x.url || '') || /^[a-f0-9]{40}$/i.test(x.infoHash || ''));
+const pessoas = l => +((l.match(/👤\s*(\d+)/) || [])[1] ?? 1);   // quantos estão compartilhando o torrent
 const rank = l => (/2160|\b4k\b|\buhd\b/i.test(l) ? 0 : /1080/.test(l) ? 1 : /720/.test(l) ? 2 : 3);   // 4K primeiro
 // 2 = dublado em português, 1 = dual/multi áudio (pode ter português), 0 = sem indicação
 const dubRank = l => {
@@ -269,12 +270,20 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   const [streams, subs] = await Promise.all([ask(bases, 'stream', type, id, q), ask(bases, 'subtitles', type, id)]);
   const label = x => `${x.addon || ''} ${x.name || ''} ${x.title || x.description || ''} ${x.behaviorHints?.filename || ''}`;
   const ficha = await fichaDoFilme(it, s, e), titulos = (ficha.titles || [it.title]).join(' | ');
-  const boas = streams.filter(x => !fonteErrada(label(x), titulos, ficha.year));
+  const temTorrent = (await CsPlayer.shell().catch(() => ({ v: 1 }))).v >= 18;   // APK antigo não sabe baixar torrent
+  // torrent só entra em 1080p ou 4K e com alguém compartilhando
+  const boas = streams.filter(x => !fonteErrada(label(x), titulos, ficha.year) && (x.url || (temTorrent && rank(label(x)) <= 1 && pessoas(label(x)) > 0)));
   const hd = boas.filter(x => !e4k(label(x)));
-  const sources = (q === 'hd' && hd.length ? hd : boas).sort((a, b) => (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || (localStorage.getItem('cs:audio') !== 'orig' ? dubRank(label(b)) - dubRank(label(a)) : 0) || rank(label(a)) - rank(label(b))).filter((x, i, l) => l.slice(0, i).filter(y => y.addon === x.addon && rank(label(y)) === rank(label(x)) && dubRank(label(y)) === dubRank(label(x))).length < 3).map(x => ({
-    url: x.url, headers: x.behaviorHints?.proxyHeaders?.request || {},
-    name: [dubName(dubRank(label(x))), (label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.addon].filter(Boolean).join(' · ') }));
-  if (!sources.length) return say('Nenhuma fonte com link direto para este título.');
+  const dub = x => localStorage.getItem('cs:audio') !== 'orig' ? dubRank(label(x)) : 0;
+  const base = q === 'hd' && hd.length ? hd : boas;
+  const melhorHd = Math.max(-1, ...base.filter(x => rank(label(x)) <= 1).map(dub));
+  const sources = base.filter(x => rank(label(x)) !== 2 || dub(x) > melhorHd)   // 720p só se for a única dublada
+    .sort((a, b) => dub(b) - dub(a) || (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || rank(label(a)) - rank(label(b)) || !!b.url - !!a.url || pessoas(label(b)) - pessoas(label(a)))
+    .filter((x, i, l) => l.slice(0, i).filter(y => y.addon === x.addon && !!y.url === !!x.url && rank(label(y)) === rank(label(x)) && dub(y) === dub(x)).length < 3).map(x => ({
+    ...(x.url ? {} : { hash: x.infoHash, idx: x.fileIdx ?? -1, trackers: (x.sources || []).filter(t => t.startsWith('tracker:')).map(t => t.slice(8)).slice(0, 20) }),
+    url: x.url || '', headers: x.behaviorHints?.proxyHeaders?.request || {},
+    name: [dubName(dubRank(label(x))), (label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.url ? '' : 'Torrent', x.addon].filter(Boolean).join(' · ') }));
+  if (!sources.length) return say('Nenhuma fonte para este título.');
   const pr = ST.progress[it.key];
   const start = pr && pr.d && pr.t / pr.d < 0.95 && (it.type !== 'tv' || (pr.s === s && pr.e === e)) ? pr.t : 0;
   const lista = it.type === 'tv' ? await listaEps(it, s) : null, atual = lista ? lista.all.findIndex(x => x[0] === s && x[1] === e) : -1;

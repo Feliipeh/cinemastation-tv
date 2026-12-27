@@ -40,6 +40,35 @@ public class PlayerActivity extends AppCompatActivity {
         shape.setText("Imagem");
     }
     private String motivo = "";
+    private TorrentServer torrent;
+    // enquanto o torrent não começa, mostra o andamento na tela
+    private final Runnable baixando = new Runnable() {
+        @Override public void run() {
+            if (torrent == null || player == null || player.getPlaybackState() == Player.STATE_READY) return;
+            Toast.makeText(PlayerActivity.this, torrent.andamento(), Toast.LENGTH_SHORT).show();
+            handler.postDelayed(this, 5000);
+        }
+    };
+
+    private void soltaTorrent() { if (torrent != null) { torrent.fecha(); torrent = null; } }
+
+    // fonte com "hash" é torrent: liga o baixador e troca pelo endereço local
+    private boolean preparaTorrent(JSONObject s) {
+        String hash = s.optString("hash");
+        if (hash.isEmpty()) { soltaTorrent(); return true; }
+        try {
+            int idx = s.optInt("idx", -1);
+            if (torrent == null || !torrent.chave.equals(hash.toLowerCase() + ":" + idx)) {
+                soltaTorrent();
+                JSONArray t = s.optJSONArray("trackers");
+                String[] trackers = new String[t == null ? 0 : t.length()];
+                for (int i = 0; i < trackers.length; i++) trackers[i] = t.optString(i);
+                torrent = new TorrentServer(hash, idx, trackers, getExternalCacheDir() != null ? getExternalCacheDir() : getCacheDir());
+            }
+            s.put("url", torrent.url());
+            return true;
+        } catch (Throwable e) { motivo = "torrent não funciona neste aparelho: " + e.getClass().getSimpleName(); return false; }
+    }
     private final Runnable timeout = () -> { motivo = "demorou demais para abrir"; next(); };
 
     // fonte quebrada pula direto para o final: só vale como "cheguei ao fim" se o vídeo vinha tocando
@@ -418,7 +447,10 @@ public class PlayerActivity extends AppCompatActivity {
         release();
         JSONObject s = sources.optJSONObject(index);
         if (s == null) { fail(); return; }
+        if (!preparaTorrent(s)) { view.post(() -> next()); return; }
+        boolean ehTorrent = s.has("hash");
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true);
+        if (ehTorrent) http.setReadTimeoutMs(90000);   // o pedaço pode demorar a chegar
         JSONObject h = s.optJSONObject("headers");
         if (h != null) {
             Map<String, String> m = new HashMap<>();
@@ -441,7 +473,7 @@ public class PlayerActivity extends AppCompatActivity {
             @Override public void onPlayerError(PlaybackException e) {
                 motivo = e.getErrorCodeName() + " (" + s.optString("name") + ")";
                 // link de streaming sem ".m3u8" no fim: o player não reconhece, então tenta a mesma fonte como HLS
-                if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && !s.has("mime")) {
+                if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && !s.has("mime") && !ehTorrent) {
                     try { s.put("mime", MimeTypes.APPLICATION_M3U8); view.post(() -> open()); return; } catch (org.json.JSONException ignored) { }
                 }
                 next();
@@ -463,7 +495,9 @@ public class PlayerActivity extends AppCompatActivity {
         player.play();
         lastPos = -1; run = 0; good = position;
         handler.postDelayed(watch, 2000);
-        handler.postDelayed(timeout, 30000);   // na TV o vídeo demora mais para abrir
+        handler.postDelayed(timeout, ehTorrent ? 90000 : 30000);
+        handler.removeCallbacks(baixando);
+        if (ehTorrent) handler.post(baixando);
     }
 
     // fim do episódio: conta 8 segundos e vai para o próximo
@@ -522,7 +556,7 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     @Override protected void onStop() { super.onStop(); if (player != null) player.pause(); }
-    @Override protected void onDestroy() { release(); super.onDestroy(); }
+    @Override protected void onDestroy() { handler.removeCallbacks(baixando); release(); soltaTorrent(); super.onDestroy(); }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
