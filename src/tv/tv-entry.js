@@ -279,12 +279,13 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   const base = q === 'hd' && hd.length ? hd : boas;
   const melhorHd = Math.max(-1, ...base.filter(x => rank(label(x)) <= 1).map(dub));
   const grupo = x => (dub(x) === 2 ? 0 : 2) + (x.url ? 0 : 1);
-  const marca = x => ({ addon: x.addon, res: resDe(label(x)), dub: dubRank(label(x)), torrent: !x.url, bg: x.behaviorHints?.bingeGroup || '', hash: x.infoHash || '' });
-  const vez = x => it.type === 'tv' ? lembrada(it.key, q, marca(x)) : 0;
-  const sources = base.filter(x => rank(label(x)) !== 2 || dub(x) > melhorHd)   // 720p só se for a única dublada
+  const marca = x => ({ addon: x.addon, res: resDe(label(x)), dub: dubRank(label(x)), torrent: !x.url, bg: x.behaviorHints?.bingeGroup || '', hash: x.infoHash || '', id: x.behaviorHints?.filename || String(label(x)).replace(/👤\s*\d+/g, '').trim() });
+  const vez = x => lembrada(it.key, q, marca(x));
+  const filme = x => (it.type === 'movie' ? vez(x) : 0);   // filme: a fonte que já funcionou vem primeiro de tudo
+  const sources = base.filter(x => filme(x) >= 2 || rank(label(x)) !== 2 || dub(x) > melhorHd)   // 720p só se for a única dublada
     // link direto primeiro; torrent é reserva (só passa na frente se for o único dublado)
-    .sort((a, b) => nivel(label(a)) - nivel(label(b)) || vez(b) - vez(a) || grupo(a) - grupo(b) || dub(b) - dub(a) || (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || rank(label(a)) - rank(label(b)) || !!b.url - !!a.url || pessoas(label(b)) - pessoas(label(a)))
-    .filter((x, i, l) => l.slice(0, i).filter(y => y.addon === x.addon && !!y.url === !!x.url && rank(label(y)) === rank(label(x)) && dub(y) === dub(x)).length < 3).map(x => ({
+    .sort((a, b) => filme(b) - filme(a) || nivel(label(a)) - nivel(label(b)) || vez(b) - vez(a) || grupo(a) - grupo(b) || dub(b) - dub(a) || (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || rank(label(a)) - rank(label(b)) || !!b.url - !!a.url || pessoas(label(b)) - pessoas(label(a)))
+    .filter((x, i, l) => filme(x) >= 2 || l.slice(0, i).filter(y => y.addon === x.addon && !!y.url === !!x.url && rank(label(y)) === rank(label(x)) && dub(y) === dub(x)).length < 3).map(x => ({
     ...(x.url ? {} : { hash: x.infoHash, idx: x.fileIdx ?? -1, trackers: (x.sources || []).filter(t => t.startsWith('tracker:')).map(t => t.slice(8)).slice(0, 20) }),
     url: x.url || '', m: marca(x), headers: x.behaviorHints?.proxyHeaders?.request || {},
     name: [dubName(dubRank(label(x))), (label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.url ? '' : 'Torrent', x.addon].filter(Boolean).join(' · ') }));
@@ -294,7 +295,7 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   const lista = it.type === 'tv' ? await listaEps(it, s) : null, atual = lista ? lista.all.findIndex(x => x[0] === s && x[1] === e) : -1;
   const minimo = ficha.min || (it.type === 'movie' ? 1200 : 180);   // vídeo mais curto que isso não é o filme
   const res = await CsPlayer.play({ logo: await logoUrl(it), eps: lista?.labels || [], ep: atual, sources, start, title: it.title, min: minimo, max: ficha.max || 0, subs: [...subs.filter(x => /^(pob|por|pt)/i.test(x.lang)).slice(0, 6), ...subs.filter(x => /^en/i.test(x.lang)).slice(0, 2)].map(x => ({ url: x.url, lang: x.lang })) });
-  if (it.type === 'tv' && res.fonte >= 0) lembraFonte(it.key, q, sources[res.fonte]?.m);
+  if (res.fonte >= 0) lembraFonte(it.key, q, sources[res.fonte]?.m);
   if (res.failed) return say(`Nenhuma fonte abriu. ${res.why || ''}`);
   if (res.d >= minimo) {
     remember(it);
