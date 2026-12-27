@@ -438,7 +438,14 @@ public class PlayerActivity extends AppCompatActivity {
         view.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override public void onVideoSizeChanged(VideoSize v) { size = v; view.post(() -> applyShape()); }
-            @Override public void onPlayerError(PlaybackException e) { motivo = e.getErrorCodeName(); next(); }
+            @Override public void onPlayerError(PlaybackException e) {
+                motivo = e.getErrorCodeName() + " (" + s.optString("name") + ")";
+                // link de streaming sem ".m3u8" no fim: o player não reconhece, então tenta a mesma fonte como HLS
+                if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && !s.has("mime")) {
+                    try { s.put("mime", MimeTypes.APPLICATION_M3U8); view.post(() -> open()); return; } catch (org.json.JSONException ignored) { }
+                }
+                next();
+            }
             @Override public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) {
                     long seg = player.getDuration() / 1000, min = data.optLong("min"), max = data.optLong("max");
@@ -451,7 +458,7 @@ public class PlayerActivity extends AppCompatActivity {
                 }
             }
         });
-        player.setMediaItem(new MediaItem.Builder().setUri(s.optString("url")).setSubtitleConfigurations(subs).build(), position);
+        player.setMediaItem(new MediaItem.Builder().setUri(s.optString("url")).setMimeType(s.has("mime") ? s.optString("mime") : null).setSubtitleConfigurations(subs).build(), position);
         player.prepare();
         player.play();
         lastPos = -1; run = 0; good = position;
