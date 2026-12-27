@@ -87,6 +87,7 @@ function lembraFonte(key, q, m) { if (m) localStorage.setItem('cs:fonte:' + key,
 function lembrada(key, q, m) {   // 2 = mesmo pacote, 1 = mesmo addon e mesmo tipo, 0 = outra
   let f; try { f = JSON.parse(localStorage.getItem('cs:fonte:' + key)); } catch {}
   if (!f || f.q !== q) return 0;   // trocou entre 4K e Full HD: não vale
+  if (f.id && m.id === f.id && m.addon === f.addon) return 3;   // o mesmo arquivo
   if ((f.bg && m.bg === f.bg && m.addon === f.addon) || (f.hash && m.hash === f.hash)) return 2;
   return ['addon', 'res', 'dub', 'torrent'].every(k => m[k] === f[k]) ? 1 : 0;
 }
