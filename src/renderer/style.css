@@ -302,6 +302,7 @@ html.tv ::-webkit-scrollbar{display:none}html.tv .arrow{display:none}
 .card .cover .btns button svg{width:13px;height:13px}
 .card .cover .btns button.play{height:26px!important;font-size:11px!important}
 
+
 .temalogo{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}.temalogo svg{width:30px;height:21px}
 
 /* ===== interface nova: menu lateral, Pedir à IA no topo e Top 10 (PC e TV) ===== */
@@ -345,6 +346,20 @@ html:not(.phone) #tabs a[data-page=ai]::before{-webkit-mask-image:url("data:imag
 html:not(.phone) .page>.catbar{margin-top:-40px}
 .phone #main>.catbar{top:72px;flex-wrap:nowrap;overflow-x:auto}
 .phone .page>.catbar{flex-wrap:nowrap;overflow-x:auto}
+
+/* filtro: um botão só; as categorias abrem num painel */
+.catbar{display:block!important;overflow:visible!important;right:auto!important;max-width:min(760px,88vw)}
+.page>.catbar{max-width:none}
+.catbar .catbtn{padding:9px 20px;font-size:14px}
+.catbar .catlist{display:none}
+.catbar.open .catlist{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;padding:14px;border-radius:16px;background:#0e0d16f2;border:1px solid #ffffff1f;box-shadow:0 18px 40px #000a;max-width:min(760px,88vw)}
+
+/* capa sobre o Stremio enquanto a fonte carrega */
+#cover{position:absolute;inset:0;z-index:8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#08070d center/cover;text-align:center;padding:0 6vw}
+#cover h2{margin:0;font-size:30px}#cover p{margin:0;opacity:.75}#cover .btns{display:flex;gap:10px;margin-top:16px}
+#cover .spin{width:58px;height:58px;border-radius:50%;border:5px solid #ffffff22;border-top-color:#ff6b57;animation:gira .9s linear infinite}
+@keyframes gira{to{transform:rotate(360deg)}}
+#player>#pnext{z-index:12}
 
 /* atores e diretores na busca */
 .pessoas{display:flex;gap:18px;overflow-x:auto;margin:0 4vw;padding:6px 0 22px}

@@ -83,6 +83,8 @@ function qualidade(continua) {
 }
 // guarda a fonte que funcionou em cada série, para o próximo episódio já começar por ela
 const resDe = l => (String(l).match(/2160p?|1080p?|720p?|480p?|4k/i) || [''])[0].toLowerCase().replace('p', '');
+// a fonte salva foi aceita mesmo sem áudio em português?
+const semPtSalvo = key => { try { return !!JSON.parse(localStorage.getItem('cs:fonte:' + key)).semPt; } catch { return false; } };
 function lembraFonte(key, q, m) { if (m) localStorage.setItem('cs:fonte:' + key, JSON.stringify({ ...m, q })); }
 function lembrada(key, q, m) {   // 2 = mesmo pacote, 1 = mesmo addon e mesmo tipo, 0 = outra
   let f; try { f = JSON.parse(localStorage.getItem('cs:fonte:' + key)); } catch {}
@@ -386,7 +388,11 @@ const CATS = {
 const catSel = { movie: 0, tv: 0, anime: 0 };
 function barraCats(kind) {
   const chip = (nome, id) => el('button', { class: catSel[kind] === id ? 'on' : '', onclick: () => { catSel[kind] = id; go(kind); } }, nome);
-  return el('div', { class: 'catbar' }, chip('Tudo', 0), ...CATS[kind].map(([n, id]) => chip(n, id)));
+  const atual = CATS[kind].find(c => c[1] === catSel[kind])?.[0];
+  const bar = el('div', { class: 'catbar' },
+    el('button', { class: 'catbtn' + (atual ? ' on' : ''), onclick: () => bar.classList.toggle('open') }, `☰  Filtrar${atual ? ': ' + atual : ''}  ▾`),
+    el('div', { class: 'catlist' }, chip('Tudo', 0), ...CATS[kind].map(([n, id]) => chip(n, id))));
+  return bar;
 }
 function paginaCategoria(kind) {
   const [nome, id] = CATS[kind].find(c => c[1] === catSel[kind]);
@@ -419,12 +425,12 @@ function pageHome(kind) {
   if (kind === 'all') rows.append(row('Episódios novos', novosEps, novoRow), row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), top10Row(), row('Minha lista', () => fromLib(ST.list).slice(0, 60)), sagas);
   const last = Object.entries(ST.seen).filter(([k]) => ST.items[k]?.type === 'movie').sort((a, b) => (b[1].date || '').localeCompare(a[1].date || ''))[0];
   if (kind === 'all') {
-    rows.append(row('Em alta esta semana', () => list('/trending/all/week')), eraRow(), ...temas());
+    rows.append(row('Em alta esta semana', () => list('/trending/all/week')), eraRow(), ...temas(3));
     if (last) rows.append(row('Porque você assistiu ' + ST.items[last[0]].title, () => list(`/movie/${ST.items[last[0]].id}/recommendations`, {}, 'movie')));
     rows.append(row('Filmes populares', () => list('/movie/popular', {}, 'movie')), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG.slice(0, 5), 'movie'));
     rows.append(row('Assistidos recentemente', () => fromLib(Object.entries(ST.seen).filter(([k]) => ST.items[k]).sort((a, b) => (b[1].date || '').localeCompare(a[1].date || '')).slice(0, 40).map(([k]) => k))));
   } else if (kind === 'movie') {
-    rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), sagas, row('Populares agora', () => list('/movie/popular', {}, 'movie')), eraRow(), ...temas(), row('Em cartaz', () => list('/movie/now_playing', {}, 'movie')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG, 'movie'));
+    rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), sagas, row('Populares agora', () => list('/movie/popular', {}, 'movie')), eraRow(), ...temas(3), row('Em cartaz', () => list('/movie/now_playing', {}, 'movie')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG, 'movie'));
   } else {
     rows.append(row('Episódios novos', novosEps, novoRow), row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('No ar', () => list('/tv/on_the_air', {}, 'tv')), row('Mais bem avaliadas', () => list('/tv/top_rated', {}, 'tv')), ...genreRows(TG, 'tv'));
   }
@@ -804,24 +810,46 @@ async function logoUrl(it) {
 }
 async function play(it, s = 1, e = 1) {
   if (ROOM && !ROOM.applying) return roomPlay(it, s, e);   // dentro de uma sala, escolher um título abre para todos
-  toast('Abrindo no Stremio...');
+  const q = await qualidade(!$('#player').classList.contains('hidden') || !!ROOM);
+  if (!q) return;
+  toast('Abrindo…');
   const r = await API.stream({ type: it.type, tmdbId: it.id });
   const web = r.imdb ? (it.type === 'tv' ? `https://web.stremio.com/#/detail/series/${r.imdb}/${await idEp(it, r.imdb, s, e)}` : `https://web.stremio.com/#/detail/movie/${r.imdb}/${r.imdb}`) : `https://web.stremio.com/#/search?search=${encodeURIComponent(it.title)}`;
   if (!r.imdb) toast('Não achei o código IMDb — abri a busca do Stremio.');
   openPlayer(it, web, s, e, false);
 }
 const playSearch = it => openPlayer(it, `https://web.stremio.com/#/search?search=${encodeURIComponent(it.title)}`, 1, 1, true);
+// cobre a tela do Stremio enquanto o app procura a fonte; aparece só se precisar da pessoa
+const revela = () => $('#cover')?.remove();
+function cobre(it, s, e) {
+  revela();
+  const img = it.backdrop || it.poster || '', url = img.startsWith('/') ? `https://image.tmdb.org/t/p/w1280${img}` : img;
+  const P = PLAYER, box = el('div', { id: 'cover', style: url ? `background-image:linear-gradient(#08070dcc,#08070df2),url("${url}")` : '' },
+    el('div', { class: 'spin' }), el('h2', {}, it.title + (it.type === 'tv' ? ` · T${s} E${e}` : '')), el('p', {}, 'Preparando para assistir…'),
+    el('div', { class: 'btns' }, el('button', { class: 'btn ghost', onclick: () => leavePlayer(false) }, '← Voltar'),
+      el('button', { class: 'btn ghost', onclick: revela }, 'Escolher manualmente')));
+  $('#player').append(box);
+  const t0 = Date.now(), t = setInterval(() => {
+    if (!box.isConnected) return clearInterval(t);
+    if (PLAYER !== P || P.mpvFail || !$('#perr').classList.contains('hidden') || (!P.mpv && Date.now() - t0 > 90000)) box.remove();
+  }, 500);
+}
+let openSeq = 0;
 async function openPlayer(it, web, s, e, noTrack) {
+  const vez = ++openSeq;
   if (PLAYER) clearInterval(PLAYER.timer); $('#pnext').classList.add('hidden'); if (it.type === 'tv') tvInfo(it);
-  API.mpvClose?.(); await API.playerClear?.(); keep(it); PLAYER = { item: it, s, e, prog: null, noTrack, appUrl: web.replace('https://web.stremio.com/#', 'stremio://') };
+  API.mpvClose?.(); await API.playerClear?.(); if (vez !== openSeq) return; if (PLAYER) clearInterval(PLAYER.timer); keep(it); PLAYER = { item: it, s, e, prog: null, noTrack, appUrl: web.replace('https://web.stremio.com/#', 'stremio://') };
   let srv = (await API.stremioStatus()).server;
   if (!srv && !NO_STREMIO) { toast('Iniciando o servidor do Stremio…'); const rs = await API.stremioStart(); srv = rs.ok; if (!rs.ok) NO_STREMIO = true; }
+  if (vez !== openSeq) return;
   $('#psrv').textContent = srv ? '● Servidor local ativo' : '○ Sem servidor local'; PLAYER.srvUp = !!srv; $('#perr').classList.add('hidden');
   wv = mkWebview(web);
   $('#ptitle').textContent = it.title + (it.type === 'tv' ? ` · T${s}E${e}` : ''); $('#player').classList.remove('hidden');
   $('#papp').onclick = () => API.openApp(web.replace('https://web.stremio.com/#', 'stremio://'));
   $('#pbar').classList.add('show'); setTimeout(() => $('#pbar').classList.remove('show'), 4500);
-  PLAYER.timer = setInterval(poll, 2500); autoSources(PLAYER, web);
+  PLAYER.timer = setInterval(poll, 2500);
+  if (API.sources && !noTrack && /\/detail\/(movie|series)\/[^/]+\/tt[\d:]+$/.test(web)) cobre(it, s, e); else revela();
+  autoSources(PLAYER, web);
 }
 const fonteErrada = (label, title, year) => {
   const anos = String(label).replace(new RegExp(String(title).split(' | ').filter(Boolean).map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[ ._]')).join('|') || '$^', 'gi'), ' ').match(/\b(19|20)\d\d\b/g);
@@ -841,23 +869,58 @@ async function fichaDoFilme(it, s, e) {
   return { year: Number(String(d?.release_date || '').slice(0, 4)) || 0, titles: [d?.title, d?.original_title], min: Math.floor(seg * 0.9), max: seg ? Math.ceil(seg * 1.1) + 60 : 0 };
 }
 async function autoSources(P, web) {
-  if (ROOM || P.noTrack || !API.sources) return;
+  if (P.noTrack || !API.sources) return;
   const hit = web.match(/\/detail\/(movie|series)\/[^/]+\/(tt[\d:]+)$/); if (!hit) return;
   P.auto = true;
   try {
-    let addons = [];
-    for (let i = 0; i < 20 && PLAYER === P && !addons.length; i++) {
-      await new Promise(r => setTimeout(r, 500));
-      try { addons = await wv.executeJavaScript("(()=>{try{const p=JSON.parse(localStorage.getItem('profile'));return p&&p.auth?p.addons.map(a=>a.transportUrl):[]}catch(e){return[]}})()").catch(() => []); } catch {}   // a tela pode ainda não estar pronta
-    }
+    const chave = 'cs:addons:' + (PROFILE?.id || 'x');
+    const ler = async () => {   // lê a lista de addons da conta aberta no Stremio
+      let l = [];
+      for (let i = 0; i < 40 && PLAYER === P && !l.length; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        try { l = await wv.executeJavaScript("(()=>{try{const p=JSON.parse(localStorage.getItem('profile'));return p&&p.auth?p.addons.map(a=>[a.transportUrl,a.manifest&&a.manifest.name||'']):[]}catch(e){return[]}})()").catch(() => []); } catch {}   // a tela pode ainda não estar pronta
+      }
+      if (l.length) localStorage.setItem(chave, JSON.stringify(l));
+      return l;
+    };
+    let lista = JSON.parse(localStorage.getItem(chave) || '[]');
+    if (lista.length) ler(); else lista = await ler();   // com a lista guardada não espera a tela do Stremio
     if (PLAYER !== P) return;
-    if (!addons.length) return toast('Entre na sua conta do Stremio aqui dentro e abra o título de novo.');
+    const sem4k = QUAL === 'hd' ? lista.filter(([u, n]) => !addon4k(n, u)) : lista;
+    const addons = (sem4k.length ? sem4k : lista).map(x => x[0]);
+    if (!addons.length) return revela(), toast('Entre na sua conta do Stremio aqui dentro e abra o título de novo.');
     P.subs = [addons, hit[1], hit[2]];
     toast('Procurando fontes…');
-    P.list = await API.sources(addons, hit[1], hit[2], localStorage.getItem('cs:bestAddon') || '');
+    const querDub = localStorage.getItem('cs:audio') !== 'orig', pede = tudo => API.sources(addons, hit[1], hit[2], localStorage.getItem('cs:bestAddon') || '', QUAL, querDub, tudo);
+    P.list = await pede(false);
     P.ficha = await fichaDoFilme(P.item, P.s, P.e);
     P.list = P.list.filter(x => !fonteErrada(x.label, (P.ficha.titles || [P.item.title]).join(' | '), P.ficha.year) );
+    if (localStorage.getItem('cs:audio') !== 'orig') P.list.sort((x, y) => (y.dub || 0) - (x.dub || 0));   // dubladas primeiro
+    const ruim = localStorage.getItem('cs:badAddon'), peso = x => (x.dub || 0) * 2 - (x.addon === ruim ? 1 : 0);
+    if (ruim) P.list.sort((x, y) => peso(y) - peso(x));   // addon que travou vai para o fim do seu grupo
+    if (QUAL === 'hd') { const hd = P.list.filter(x => !e4k(x.label)); if (hd.length) P.list = hd; }
+    else P.list.sort((x, y) => e4k(y.label) - e4k(x.label));   // escolheu 4K: vem antes até das dubladas em Full HD
+    // link direto primeiro; torrent é reserva (só passa na frente se for o único dublado)
+    const querDubOrdem = localStorage.getItem('cs:audio') !== 'orig', grupo = x => (querDubOrdem && x.dub === 2 ? 0 : 2) + (x.torrent ? 1 : 0);
+    const nivel = x => (/2160|\b4k\b|\buhd\b|1080/i.test(x.label) ? 0 : /720|480|360/.test(x.label) ? 2 : 1);   // 1080p ou mais vem sempre antes
+    const marca = x => ({ addon: x.addon, res: resDe(x.label), dub: x.dubL ?? (x.dub || 0), semPt: x.dubL != null, torrent: !!x.torrent, bg: x.bg || '', hash: x.hash || '', id: String(x.label).replace(/👤\s*\d+/g, '').trim() });
+    const vez = x => lembrada(P.item.key, QUAL, marca(x));
+    const filme = x => (P.item.type === 'movie' ? vez(x) : 0);   // filme: a fonte que já funcionou vem primeiro de tudo
+    P.marca = marca;
+    P.list.sort((x, y) => filme(y) - filme(x) || nivel(x) - nivel(y) || vez(y) - vez(x) || grupo(x) - grupo(y));
     P.all = [...P.list];
+    const tarde = pede(true).then(todas => {   // completa o menu com os addons que demoraram
+      if (PLAYER !== P) return;
+      const ja = new Set(P.all.map(x => x.url));
+      const novas = todas.filter(x => !ja.has(x.url) && !fonteErrada(x.label, (P.ficha.titles || [P.item.title]).join(' | '), P.ficha.year) && (QUAL !== 'hd' || !e4k(x.label)));
+      if (!novas.length) return;
+      P.all.push(...novas); P.list.push(...novas);
+      const dubOk = x => localStorage.getItem('cs:audio') !== 'orig' && x.dub === 2;
+      P.list.sort((x, y) => filme(y) - filme(x) || nivel(x) - nivel(y) || vez(y) - vez(x) || ((dubOk(x) ? 0 : 2) + (x.torrent ? 1 : 0)) - ((dubOk(y) ? 0 : 2) + (y.torrent ? 1 : 0)) || (QUAL === '4k' ? e4k(y.label) - e4k(x.label) : 0)); if (P.mpv) menus(P);
+    }).catch(() => {});
+    // a fonte lembrada pode vir de um addon lento: nesse caso, espera a lista completa
+    if (localStorage.getItem('cs:fonte:' + P.item.key) && !P.list.some(x => vez(x) >= (P.item.type === 'movie' ? 2 : 1))) await tarde;
+    if (PLAYER !== P) return;
     await nextSource(P);
   } finally { P.auto = false; }
 }
@@ -866,42 +929,81 @@ async function nextSource(P, at) {
   const pr = ST.progress[P.item.key];
   const same = pr && pr.d && pr.t > 15 && pr.t / pr.d < 0.95 && (P.item.type !== 'tv' || (pr.s === P.s && pr.e === P.e));
   const start = at || (same ? pr.t : 0);
-  while (PLAYER === P && P.list?.length) {
-    const src = P.list.shift(); P.cur = src;
+  const querDub = localStorage.getItem('cs:audio') !== 'orig';
+  let semDub = null, recusas = 0;
+  while (PLAYER === P && (P.list?.length || semDub)) {
+    // depois de 3 fontes sem português de verdade, toca a primeira delas
+    const desiste = semDub && (recusas >= 3 || !P.list.some(x => x.dub));
+    const src = desiste ? semDub : P.list.shift(); P.cur = src;
+    if (desiste) { semDub = null; toast('Não achei fonte com áudio em português.'); }
     toast(`Testando fonte (${P.list.length} na reserva)…`);
-    const r = await API.mpvOpen(src.url, start, { auto: true, headers: src.headers, min: P.ficha?.min, max: P.ficha?.max, title: mpvTitle(P) });
-    if (PLAYER !== P) return API.mpvClose();
-    if (r.ok) { addSubs(P); P.mpv = true; P.auto = false; localStorage.setItem('cs:bestAddon', src.addon); return; }
+    const r = await API.mpvOpen(src.url, start, { auto: true, torrent: src.torrent, headers: src.headers, min: P.ficha?.min, max: P.ficha?.max, title: mpvTitle(P), pt: !desiste && querDub && src.dub > 0 && !(P.marca && lembrada(P.item.key, QUAL, P.marca(src)) >= (semPtSalvo(P.item.key) ? 1 : P.item.type === 'movie' ? 2 : 9)) });
+    if (PLAYER !== P) return PLAYER ? null : API.mpvClose();
+    if (r.why === 'semdub') { semDub ||= src; recusas++; src.dubL = src.dub; src.dub = 0; continue; }
+    if (r.ok) { addSubs(P); P.mpv = true; P.auto = false; localStorage.setItem('cs:bestAddon', src.addon); lembraFonte(P.item.key, QUAL, P.marca?.(src)); return; }
     if (r.why === 'cancel' || r.why === 'install') break;
   }
   P.auto = false; P.mpv = false;
-  if (PLAYER === P) toast('Nenhuma fonte abriu sozinha. Escolha uma na lista.');
+  if (PLAYER === P) revela(), toast('Nenhuma fonte abriu sozinha. Escolha uma na lista.');
 }
 const mpvTitle = P => P.item.title + (P.item.type === 'tv' ? ` · T${P.s}E${P.e}` : '');
 const srcName = s => {
   const res = /2160|4k/i.test(s.label) ? '4K' : (s.label.match(/(1080|720|480)p?/) || [])[1];
   const size = (s.label.match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0];
-  return [res ? (res === '4K' ? res : res + 'p') : 'Outra', size, s.addon.split('.')[0]].filter(Boolean).join(' · ');
+  return [s.dub === 2 ? 'Dublado' : s.dub === 1 ? 'Talvez dublado' : '', res ? (res === '4K' ? res : res + 'p') : 'Outra', size, s.addon.split('.')[0]].filter(Boolean).join(' · ');
 };
+// desenha o logo em BGRA para o player nativo
+async function logoBitmap(it) {
+  const url = await logoUrl(it); if (!url) return null;
+  return new Promise(res => {
+    const img = new Image(); img.crossOrigin = 'anonymous'; img.onerror = () => res(null);
+    img.onload = () => {
+      const k = Math.min(320 / img.width, 90 / img.height), c = document.createElement('canvas');
+      const w = c.width = Math.round(img.width * k), h = c.height = Math.round(img.height * k), g = c.getContext('2d');
+      g.drawImage(img, 0, 0, w, h);
+      const px = g.getImageData(0, 0, w, h).data; let bin = '';
+      for (let i = 0; i < px.length; i += 4) { const al = px[i + 3] / 255; bin += String.fromCharCode(px[i + 2] * al, px[i + 1] * al, px[i] * al, px[i + 3]); }
+      res({ w, h, data: btoa(bin) });
+    };
+    img.src = url;
+  });
+}
+async function menus(P) {
+  if (P.logo === undefined) P.logo = await logoBitmap(P.item).catch(() => null);
+  if (P.item.type === 'tv') P.eps = await listaEps(P.item, P.s);
+  if (PLAYER !== P) return;
+  API.mpvList?.({ logo: P.logo, src: (P.all || []).map(srcName), eps: P.eps?.labels || [], ep: P.eps ? P.eps.all.findIndex(([s, e]) => s === P.s && e === P.e) : -1 }, (P.all || []).indexOf(P.cur) + 1);
+}
 const addSubs = P => {
   if (P.subs) API.mpvSubs?.(...P.subs);
-  if (P.all) API.mpvList?.(P.all.map(srcName), P.all.indexOf(P.cur) + 1);
+  menus(P);
 };
 // troca de qualidade pelo menu do player, mantendo o ponto do filme
 API.onMpvPick?.(async i => {
+  if (i >= 1000) {   // escolha de episódio
+    const P = PLAYER, ep = P?.eps?.all[i - 1000]; if (!ep) return;
+    const st = await API.mpvState(), pr = st?.d ? st : P.prog;
+    if (pr?.d && pr.t / pr.d > 0.85) markEps(P.item, [[P.s, P.e]], true);
+    return play(P.item, ep[0], ep[1]);
+  }
   const P = PLAYER, src = P?.all?.[i]; if (!src || P.auto || src === P.cur) return;
   P.auto = true;
+  localStorage.setItem('cs:audio', src.dub ? 'dub' : 'orig');   // lembra a escolha para os próximos
   const at = (await API.mpvState())?.t || P.prog?.t || 0, old = P.cur;
   toast('Trocando a qualidade…');
-  const go1 = s => API.mpvOpen(s.url, at, { auto: true, headers: s.headers, min: P.ficha?.min, max: P.ficha?.max, title: mpvTitle(P) });
+  const go1 = s => API.mpvOpen(s.url, at, { auto: true, torrent: s.torrent, headers: s.headers, min: P.ficha?.min, max: P.ficha?.max, title: mpvTitle(P) });
   let r = await go1(src), used = src;
   if (PLAYER === P && !r.ok && old) { toast('Essa fonte não abriu. Voltando pra anterior…'); r = await go1(old); used = old; }
   if (PLAYER !== P) return API.mpvClose();
   P.mpv = r.ok; P.auto = false;
-  if (r.ok) { P.cur = used; addSubs(P); }
+  if (r.ok) {
+    P.cur = used; addSubs(P);
+    if (used === src) lembraFonte(P.item.key, QUAL, P.marca?.(src));
+    if (used === src) { P.manual = true; localStorage.setItem('cs:bestAddon', src.addon); if (localStorage.getItem('cs:badAddon') === src.addon) localStorage.removeItem('cs:badAddon'); }   // a escolha manual vale para os próximos
+  }
 });
 async function startMpv() {
-  const P = PLAYER; if (!P || P.mpv || P.mpvBusy || P.mpvFail || P.auto || IP || ROOM || !API.mpvOpen) return;
+  const P = PLAYER; if (!P || P.mpv || P.mpvBusy || P.mpvFail || P.auto || IP || !API.mpvOpen) return;
   P.mpvBusy = true;
   try {
     const m = await API.playerMedia?.(); if (!m || PLAYER !== P) return;
@@ -910,12 +1012,30 @@ async function startMpv() {
     toast('Abrindo o player… na primeira vez ele baixa o mpv (uns 28 MB).');
     wv?.executeJavaScript("document.querySelectorAll('video').forEach(v=>{v.pause();v.muted=true})").catch(() => {});
     const r = await API.mpvOpen(m.url, same ? pr.t : 0, { title: mpvTitle(P) });
+    if (r?.ok) menus(P);
     if (PLAYER !== P) return API.mpvClose();
     if (r.ok) { addSubs(P); P.mpv = true; $('#perr').classList.add('hidden'); }
     else { P.mpvFail = true; console.error('player: mpv falhou (' + r.why + ') ' + (r.detail || '')); autoInternal(); }
   } finally { P.mpvBusy = false; }
 }
 API.onMpvClosed?.(() => { if (PLAYER?.mpv) leavePlayer(); });
+// travou 5 vezes (cada uma ~2,5 s) em 90 s, sem estar pausado: a fonte não dá conta
+function travando(P, r) {
+  if (!P.mpv || P.manual || !P.cur || !P.list?.length) return false;
+  const antes = P.ult; P.ult = { t: r.t, src: P.cur };
+  if (!antes || antes.src !== P.cur || r.p || r.e || r.t < 5 || Math.abs(r.t - antes.t) >= 1) return false;
+  P.paradas = [...(P.paradas || []).filter(x => Date.now() - x < 90000), Date.now()];
+  if (P.paradas.length < 5) return false;
+  P.paradas = []; return true;
+}
+// duração esperada (ficha do TMDB); sem ela, um piso que nenhum aviso de erro alcança
+const duracaoMinima = (it, ficha) => ficha?.min || (it.type === 'movie' ? 1200 : 180);
+// conta os segundos tocados em sequência (pausa não zera; salto ou troca de fonte zera)
+function pulouProFim(P, r) {
+  const a = P.seq, d = a && a.src === P.cur ? r.t - a.t : null;
+  P.seq = { t: r.t, src: P.cur, s: d === null || d < -1 || d > 8 ? 0 : a.s + Math.max(0, d) };
+  return (r.e || r.t / r.d >= 0.9) && P.seq.s < Math.min(60, r.d * 0.3);
+}
 async function poll() {
   if (!PLAYER || !wv) return;
   try {
@@ -923,7 +1043,26 @@ async function poll() {
     if (!PLAYER.mpv && !PLAYER.internal && !PLAYER.warned && await wv.executeJavaScript("(()=>{const v=document.querySelector('video');return !!(document.body&&document.body.innerText.includes('Video is not supported'))||!!(v&&v.error&&v.error.code===4)})()")) { PLAYER.warned = true; console.error('player: video nao suportado (' + ($('#psrv').textContent || '?') + ')'); autoInternal(); }
     const r = PLAYER.mpv ? await API.mpvState() : PLAYER.internal ? ipState() : await wv.executeJavaScript("(()=>{const v=document.querySelector('video');return v&&isFinite(v.duration)&&v.duration>0?{t:v.currentTime,d:v.duration,e:v.ended}:null})()");
     if (!r || PLAYER.noTrack) return;
-    if (PLAYER.mpv && r.e && r.t / r.d < 0.9 && PLAYER.list?.length) { toast('A fonte caiu. Trocando…'); return nextSource(PLAYER, r.t); } PLAYER.prog = r; const it = PLAYER.item, ratio = r.t / r.d;
+    if (PLAYER.mpv && r.e && r.t / r.d < 0.9 && PLAYER.list?.length) { toast('A fonte caiu. Trocando…'); return nextSource(PLAYER, r.t); } if (travando(PLAYER, r)) {
+      const P = PLAYER; localStorage.setItem('cs:badAddon', P.cur.addon); localStorage.removeItem('cs:bestAddon');
+      P.list = [...P.list.filter(x => x.addon !== P.cur.addon), ...P.list.filter(x => x.addon === P.cur.addon)];
+      toast('Essa fonte está travando. Trocando…'); return nextSource(P, r.t);
+    }
+    // vídeo curto demais não é o filme (aviso de "fonte não encontrada" etc.): não salva nem marca como visto
+    if (r.d < duracaoMinima(PLAYER.item, PLAYER.ficha)) {
+      if (!r.e) return;
+      if (PLAYER.mpv && PLAYER.list?.length) { toast('Essa fonte não é o filme. Trocando…'); return nextSource(PLAYER, PLAYER.prog?.t || 0); }
+      if (!PLAYER.semFonte) { PLAYER.semFonte = true; toast('Não achei uma fonte válida. Nada foi marcado como assistido.'); }
+      return;
+    }
+    // só vale como "cheguei ao fim" se o vídeo vinha tocando: fonte quebrada pula direto para o final
+    if (pulouProFim(PLAYER, r)) {
+      if (!r.e) return;
+      if (PLAYER.mpv && PLAYER.list?.length) { toast('A fonte falhou. Trocando…'); return nextSource(PLAYER, PLAYER.prog?.t || 0); }
+      if (!PLAYER.semFonte) { PLAYER.semFonte = true; toast('A fonte falhou. Nada foi marcado como assistido.'); }
+      return;
+    }
+    PLAYER.prog = r; const it = PLAYER.item, ratio = r.t / r.d;
     ST.progress[it.key] = { t: r.t, d: r.d, at: Date.now(), s: PLAYER.s, e: PLAYER.e }; save();
     if (it.type === 'tv' && ratio >= 0.9 && !PLAYER.epMarked) { PLAYER.epMarked = true; markEps(it, [[PLAYER.s, PLAYER.e]], true); }
     if ((r.e || ratio > 0.985) && !PLAYER.ended) { PLAYER.ended = true; if (it.type === 'movie') { toast('Fim do filme!'); setTimeout(() => leavePlayer(true), 2500); } else if (it.type === 'tv') { delete ST.progress[it.key]; save(); API.mpvClose?.(); showNextPrompt(); } }
@@ -1084,7 +1223,7 @@ async function playerEvent(ev) {
   if (ev.type === 'transcode-error') { PLAYER.srvErrors = (PLAYER.srvErrors || 0) + 1; if (PLAYER.srvErrors >= 2 && !PLAYER.warned) { PLAYER.warned = true; autoInternal(); } }
 }
 async function leavePlayer(finished) {
-  if (!PLAYER) return; closeInternal(); API.mpvClose?.(); API.playerClear?.(); if (ROOM) roomPlayerClosed(); const P = PLAYER; PLAYER = null; clearInterval(P.timer); wv?.remove(); wv = null; $('#perr').classList.add('hidden'); $('#player').classList.add('hidden');
+  if (!PLAYER) return; openSeq++; closeInternal(); API.mpvClose?.(); API.playerClear?.(); if (ROOM) roomPlayerClosed(); const P = PLAYER; PLAYER = null; revela(); clearInterval(P.timer); wv?.remove(); wv = null; $('#perr').classList.add('hidden'); $('#player').classList.add('hidden');
   $('#pnext').classList.add('hidden');
   if (P.noTrack) return;
   if (P.item.type === 'tv') { if (['home', 'tv', 'anime'].includes(PAGE)) go(PAGE); return; }
@@ -1093,6 +1232,7 @@ async function leavePlayer(finished) {
   if (finished) { delete ST.progress[P.item.key]; save(); endScreen(P.item, P.s, P.e, P.prog); } else if (PAGE === 'home') go('home');
 }
 async function showNextPrompt() {
+  revela();
   const P = PLAYER; if (!P) return; const it = P.item; await tvInfo(it); const n = nextEp(it.key), box = $('#pnext'); box.classList.remove('hidden'); box.innerHTML = '';
   if (!n) return box.append(el('p', {}, el('b', {}, 'Série completa!'), el('br'), `Você assistiu todos os episódios de ${it.title}.`), el('div', { class: 'btns' }, el('button', { class: 'btn red', onclick: () => { box.classList.add('hidden'); leavePlayer(false); } }, 'Sair do player')));
   let name = ''; try { const r = await T(`/tv/${it.id}/season/${n.s}`); name = (r.episodes || []).find(x => x.episode_number === n.e)?.name || ''; } catch {}
@@ -1116,7 +1256,12 @@ const ROOM_ERR = { noroom: 'Não achei essa sala. Confira o código.', full: 'A 
 const ROOM_JS = `(()=>{const v=document.querySelector('video');if(!v)return null;const c=window.__cs||(window.__cs={q:[],ign:0,hv:null});
 if(c.hv!==v){c.hv=v;const p=a=>{if(Date.now()<c.ign)return;c.q.push({a:a,t:v.currentTime});};v.addEventListener('play',()=>p('play'));v.addEventListener('pause',()=>p('pause'));v.addEventListener('seeked',()=>p('seek'));}
 return {t:v.currentTime,d:v.duration,p:v.paused,q:c.q.splice(0)};})()`;
-const roomExec = (act, time) => { if (!wv) return Promise.resolve(); const t = time != null && Number.isFinite(+time) ? +time : null;
+const roomExec = (act, time) => { if (!wv || (!PLAYER?.mpv && API.mpvOpen && !PLAYER?.mpvFail)) return Promise.resolve(); const t = time != null && Number.isFinite(+time) ? +time : null;
+  if (PLAYER?.mpv) {   // comandos vindos da sala não podem voltar como se fossem meus
+    if (ROOM) ROOM.evq = Date.now() + 1200;
+    const far = t != null && Math.abs((ROOM?.last?.t ?? -9) - t) > 0.4;
+    return Promise.resolve(API.mpvCtl(act, far ? t : null));
+  }
   try { return wv.executeJavaScript(`(()=>{const v=document.querySelector('video');if(!v)return 0;const c=window.__cs||(window.__cs={q:[],ign:0,hv:null});c.ign=Date.now()+1500;${t != null ? `if(Math.abs(v.currentTime-${t})>0.4)v.currentTime=${t};` : ''}${act === 'play' ? 'v.play().catch(()=>{});' : act === 'pause' ? 'v.pause();' : ''}return 1;})()`).catch(() => {}); } catch { return Promise.resolve(); } };
 
 function roomInfo(R, r) {
@@ -1177,14 +1322,14 @@ function roomMsg(R, ev) {
     }
     case 'load': R.members = m.members || R.members; roomApplyLoad(m.item, m.s, m.e, m.by); break;
     case 'ctl': roomOnCtl(m); break;
-    case 'tick': R.status = m.status; roomOnTick(m); break;
+    case 'tick': R.status = m.status; R.tk = { time: m.time, at: Date.now() }; roomOnTick(m); break;
     case 'chat': roomChatAdd(m); break;
     case 'react': roomFly(m); break;
   }
 }
 async function roomApplyLoad(item, s, e, by, keep) {
   const R = ROOM; if (!R || !item) return;
-  R.item = item; R.s = s; R.e = e; R.quiet = Date.now() + 2500; if (!keep) R.status = 'waiting';
+  if (!keep) R.tk = null; R.item = item; R.s = s; R.e = e; R.quiet = Date.now() + 2500; if (!keep) R.status = 'waiting';
   if (by && by !== R.you) toast(`${roomName(by)} escolheu: ${item.title}${item.type === 'tv' ? ` · T${s}E${e}` : ''}`);
   const en = $('#end'); if (en && !en.classList.contains('hidden')) { en.classList.add('hidden'); en.innerHTML = ''; }
   closeModal(); HUDSIG = '';
@@ -1195,12 +1340,14 @@ async function roomApplyLoad(item, s, e, by, keep) {
 function roomPlay(it, s, e) {   // chamado pelo play() quando se está em uma sala
   if (!roomCanControl()) return toast('Nesta sala só o anfitrião escolhe o título.');
   if (!ROOM.online) return toast('Sem conexão com a sala agora. Aguarde reconectar.');
+  const chave = `${it.key}:${s}:${e}`; if (ROOM.sent === chave && Date.now() - ROOM.sentAt < 6000) return;
+  ROOM.sent = chave; ROOM.sentAt = Date.now();
   toast('Abrindo para a sala…'); roomSend({ t: 'load', item: slim(it), s, e });
 }
 function roomCount(sec, done) {
   const R = ROOM, c = $('#rcount'); if (!R) return; clearInterval(R.cd); let n = Math.max(1, Math.round(sec));
-  c.classList.remove('hidden'); c.textContent = n;
-  R.cd = setInterval(() => { n--; if (n <= 0) { clearInterval(R.cd); c.textContent = 'Já!'; setTimeout(() => c.classList.add('hidden'), 800); done(); } else c.textContent = n; }, 1000);
+  c.classList.remove('hidden'); c.textContent = n; roomOsd(`Começando em ${n}`, 1100);
+  R.cd = setInterval(() => { n--; if (n <= 0) { clearInterval(R.cd); c.textContent = 'Já!'; setTimeout(() => c.classList.add('hidden'), 800); done(); roomOsd('Já!', 800); } else { c.textContent = n; roomOsd(`Começando em ${n}`, 1100); } }, 1000);
 }
 function roomOnCtl(m) {
   const R = ROOM; if (!R) return; R.quiet = Date.now() + 3000; R.evq = Date.now() + 500;
@@ -1217,13 +1364,28 @@ function roomOnTick(m) {   // correção de atraso: o anfitrião é a referênci
   else if (m.status === 'playing' && r.p) roomExec('play', null);
   else if (m.status === 'paused' && !r.p) roomExec('pause', null);
 }
+const roomOsd = (texto, ms) => { if (PLAYER?.mpv) API.mpvCtl('msg', texto, ms); };
+async function lerVideo(P) {
+  if (P.auto || P.mpvBusy) return null;   // ainda procurando a fonte
+  if (!P.mpv) return API.mpvOpen && !P.mpvFail ? null : wv.executeJavaScript(ROOM_JS);
+  const st = await API.mpvState(); if (!st) return null;
+  const antes = P.mp, q = [];
+  P.mp = { p: st.p, seeks: st.seeks };
+  if (antes) {
+    if (antes.seeks !== st.seeks) q.push({ a: 'seek', t: st.t });
+    if (antes.p !== st.p) q.push({ a: st.p ? 'pause' : 'play', t: st.t });
+  }
+  return { t: st.t, d: st.d, p: st.p, q };
+}
 async function roomTick() {
   const R = ROOM, P = PLAYER; if (!R || !P || !wv || R.busy) return; R.busy = true;
   try {
-    const r = await wv.executeJavaScript(ROOM_JS); if (ROOM !== R || PLAYER !== P || !r) return;
+    const r = await lerVideo(P); if (ROOM !== R || PLAYER !== P || !r) return;
     R.last = r; const d = (P.rd ||= { ready: false });
     if (!d.ready) {   // o vídeo acabou de abrir: pausa e avisa a sala que está pronto
-      if (r.d > 0 && isFinite(r.d)) { d.ready = true; R.quiet = R.evq = Date.now() + 1600; await roomExec('pause', null); roomSend({ t: 'ready' }); HUDSIG = ''; roomHud(); }
+      if (r.d > 0 && isFinite(r.d)) { d.ready = true; R.quiet = R.evq = Date.now() + 1600; if (R.status === 'playing' && R.tk) await roomExec('play', R.tk.time + (Date.now() - R.tk.at) / 1000);
+        else await roomExec('pause', null);
+        roomSend({ t: 'ready' }); HUDSIG = ''; roomHud(); }
       return;
     }
     for (const ev of r.q) {
@@ -1252,9 +1414,9 @@ function roomPanel() {
     el('div', { class: 'remo' }, ...['🍿', '😂', '😱', '😭', '👏', '❤️'].map(x => el('button', { onclick: () => roomSend({ t: 'react', emoji: x }) }, x))), inp);
   return p;
 }
-function roomNote(t) { const f = $('#rfloat'); if (!f) return; const d = el('div', { class: 'rbub sys' }, t); f.append(d); setTimeout(() => d.remove(), 3500); }
+function roomNote(t) { roomOsd(t, 3500); const f = $('#rfloat'); if (!f) return; const d = el('div', { class: 'rbub sys' }, t); f.append(d); setTimeout(() => d.remove(), 3500); }
 function roomChatAdd(m) {
-  roomPanel(); const log = $('#rlog'), me = m.from === ROOM.you;
+  roomPanel(); const log = $('#rlog'), me = m.from === ROOM.you; if (!me) roomOsd(`${m.name}: ${m.text}`, 6000);
   log.append(el('div', { class: 'rline' + (me ? ' me' : '') }, el('b', {}, m.name + ': '), m.text)); while (log.children.length > 80) log.firstChild.remove(); log.scrollTop = log.scrollHeight;
   if (!me && PLAYER && $('#rpanel').classList.contains('hidden')) { const d = el('div', { class: 'rbub' }, el('b', {}, m.name + ': '), m.text); $('#rfloat').append(d); setTimeout(() => d.remove(), 7000); }
 }
@@ -1263,7 +1425,8 @@ function roomHud() {
   const h = $('#rhud'), rb = $('#rbtn'), on = !!(ROOM && PLAYER); rb.classList.toggle('hidden', !on);
   if (!on || ROOM.status !== 'waiting') { if (HUDSIG) { HUDSIG = ''; h.classList.add('hidden'); } return; }
   const live = ROOM.members.filter(m => !m.off), ready = live.filter(m => m.ready), waiting = live.filter(m => !m.ready).map(m => m.name), mine = !!PLAYER.rd?.ready, ctl = roomCanControl();
-  const sig = [mine, ready.length, live.length, waiting.join(','), ctl].join('|'); if (sig === HUDSIG) return; HUDSIG = sig;
+  const sig = [mine, ready.length, live.length, waiting.join(','), ctl, !!PLAYER.mpv].join('|'); if (sig === HUDSIG) return; HUDSIG = sig;
+  roomOsd(`Sala ${ROOM.code} · ${ready.length}/${live.length} prontos${waiting.length ? ' · esperando ' + waiting.join(', ') : ''}\n${ctl ? 'Aperte play para começar para todos' : 'O anfitrião começa a sessão'}`, 600000);
   h.innerHTML = ''; h.classList.remove('hidden');
   h.append(el('b', {}, mine ? 'Seu vídeo está pronto' : 'Escolha uma fonte no Stremio e dê play'), el('small', {}, `${ready.length}/${live.length} prontos${waiting.length ? ' · esperando ' + waiting.join(', ') : ''}`),
     ctl ? el('button', { class: 'btn red', onclick: () => roomSend({ t: 'start', time: ROOM.last && isFinite(ROOM.last.t) ? ROOM.last.t : 0 }) }, '▶ Começar para todos') : el('small', {}, 'O anfitrião começa a sessão.'));
@@ -1853,7 +2016,7 @@ function pageNight() {
 let TV = false, tvIdleT = 0;
 const TV_SEL = 'button:not([disabled]), a[data-page], input, select, textarea, .card, .pcard, .ep, .item, .stile, .lad, .opt, .ncard, .trophy.saga, .wcard';
 const tvVisible = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4 && getComputedStyle(e).visibility !== 'hidden'; };
-function tvRoot() { for (const q of ['#updbar', '.ask', '#modal', '#end', '#player', '#onboard', '#profiles', '#setup']) { const e = document.querySelector(q); if (e && !e.classList.contains('hidden')) return e; } return document.body; }
+function tvRoot() { for (const q of ['.ask', '#modal', '#end', '#player', '#onboard', '#profiles', '#setup']) { const e = document.querySelector(q); if (e && !e.classList.contains('hidden')) return e; } return document.body; }
 const tvCands = () => [...tvRoot().querySelectorAll(TV_SEL)].filter(e => !e.closest('.cover') && !e.closest('.hidden') && tvVisible(e));
 function tvFocus(e) { e.setAttribute('tabindex', '-1'); e.focus({ preventScroll: true }); e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }); }
 function tvMove(dir) {
@@ -1868,7 +2031,6 @@ function tvMove(dir) {
   if (best) tvFocus(best);
 }
 function tvBack() {
-  const up = document.querySelector('#updbar'); if (up && !up.classList.contains('hidden')) return up.classList.add('hidden');
   const ask = document.querySelector('.ask'); if (ask) { ask.querySelector('.btn.ghost')?.click(); return; }
   if (!$('#modal').classList.contains('hidden')) return closeModal();
   if (!$('#end').classList.contains('hidden')) return $('#end').querySelector('.btn.ghost:last-child')?.click();

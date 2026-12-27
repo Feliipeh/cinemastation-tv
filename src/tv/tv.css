@@ -41,7 +41,7 @@ html.phone .mbox{width:100vw;border-radius:0}
 html.phone #nav{height:auto;flex-wrap:nowrap;gap:8px;padding:calc(10px + env(safe-area-inset-top,0px)) 12px 10px;overflow:visible;backdrop-filter:none!important}
 html.phone .logo{font-size:14px;letter-spacing:1px}
 html.phone #nav button{min-width:40px;height:40px}
-html.phone #tabs{position:fixed;left:0;right:0;bottom:0;width:auto;display:grid;grid-template-columns:repeat(6,1fr);gap:0;overflow:visible;background:#0b0b12f5;border-top:1px solid #ffffff1a;padding:6px 2px calc(6px + env(safe-area-inset-bottom,0px))}
+html.phone #tabs{position:fixed;left:0;right:0;bottom:0;width:auto;display:grid;grid-template-columns:repeat(5,1fr);gap:0;overflow:visible;background:#0b0b12f5;border-top:1px solid #ffffff1a;padding:6px 2px calc(6px + env(safe-area-inset-bottom,0px))}
 html.phone #tabs a{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10px;padding:4px 0;margin:0;white-space:nowrap;border:0;background:none;opacity:.6}
 html.phone #tabs a.on{opacity:1;color:#ff6b57}
 html.phone #tabs a::after,html.phone #tabs a svg{display:none}
@@ -58,3 +58,6 @@ html.phone #tabs a[data-page=ai]::before{-webkit-mask-image:url("data:image/svg+
 /* TV: sem zoom extra (deixava a tela maior que a TV e o fim dela nunca aparecia) e rolagem imediata */
 html.tvapp.tv{zoom:1}
 html.tvapp *{scroll-behavior:auto!important}
+
+/* capa enquanto procura a fonte (no Android o player é uma tela separada) */
+html.tvapp #cover{position:fixed;z-index:90}

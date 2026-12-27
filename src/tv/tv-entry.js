@@ -258,15 +258,29 @@ const dubRank = l => {
   return 0;
 };
 const dubName = d => d === 2 ? 'Dublado' : d === 1 ? 'Talvez dublado' : '';
+// tela de carregamento, com Cancelar
+function capa(it, s, e) {
+  const img = it.backdrop || it.poster || '', url = img.startsWith('/') ? `https://image.tmdb.org/t/p/w1280${img}` : img;
+  const box = el('div', { id: 'cover', style: url ? `background-image:linear-gradient(#08070dcc,#08070df2),url("${url}")` : '' },
+    el('div', { class: 'spin' }), el('h2', {}, it.title + (it.type === 'tv' ? ` · T${s} E${e}` : '')), el('p', {}, 'Preparando para assistir…'),
+    el('div', { class: 'btns' }, el('button', { class: 'btn ghost', onclick: () => box.remove() }, 'Cancelar')));
+  document.body.append(box); return box;
+}
 window.TV_PLAY = async (it, s = 1, e = 1) => {
+  if (document.querySelector('#cover')) return;
+  const tela = {};
+  try { await tocar(it, s, e, tela); } finally { tela.box?.remove(); }
+};
+async function tocar(it, s, e, tela) {
   const r = await window.api.stream({ type: it.type, tmdbId: it.id });
   if (!r.imdb) return say('Não achei o código IMDb deste título.');
   const continua = window.CS_SEGUE; window.CS_SEGUE = false;
   const q = await qualidade(continua); if (!q) return;
+  tela.box = capa(it, s, e);
   const lst = await addonsList(); if (!lst) return;
   const sem4k = q === 'hd' ? lst.filter(([u, n]) => !addon4k(n, u)) : lst;
   const bases = (sem4k.length ? sem4k : lst).map(x => x[0]);
-  say('Procurando fontes…');
+  if (!tela.box.isConnected) return;   // cancelou
   const type = it.type === 'tv' ? 'series' : 'movie', id = it.type === 'tv' ? await idEp(it, r.imdb, s, e) : r.imdb;
   const [streams, subs] = await Promise.all([ask(bases, 'stream', type, id, q), ask(bases, 'subtitles', type, id)]);
   const label = x => `${x.addon || ''} ${x.name || ''} ${x.title || x.description || ''} ${x.behaviorHints?.filename || ''}`;
@@ -277,15 +291,20 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   const hd = boas.filter(x => !e4k(label(x)));
   const dub = x => localStorage.getItem('cs:audio') !== 'orig' ? dubRank(label(x)) : 0;
   const base = q === 'hd' && hd.length ? hd : boas;
-  const melhorHd = Math.max(-1, ...base.filter(x => rank(label(x)) <= 1).map(dub));
+  // o 720p é comparado só com o mesmo tipo: um torrent em HD não pode esconder os links diretos
+  const melhorHd = direto => Math.max(-1, ...base.filter(x => !!x.url === direto && rank(label(x)) <= 1).map(dub));
+  const teto = { true: melhorHd(true), false: melhorHd(false) };
+  let torrents = 0;
   const grupo = x => (dub(x) === 2 ? 0 : 2) + (x.url ? 0 : 1);
   const marca = x => ({ addon: x.addon, res: resDe(label(x)), dub: dubRank(label(x)), torrent: !x.url, bg: x.behaviorHints?.bingeGroup || '', hash: x.infoHash || '', id: x.behaviorHints?.filename || String(label(x)).replace(/👤\s*\d+/g, '').trim() });
   const vez = x => lembrada(it.key, q, marca(x));
   const filme = x => (it.type === 'movie' ? vez(x) : 0);   // filme: a fonte que já funcionou vem primeiro de tudo
-  const sources = base.filter(x => filme(x) >= 2 || rank(label(x)) !== 2 || dub(x) > melhorHd)   // 720p só se for a única dublada
-    // link direto primeiro; torrent é reserva (só passa na frente se for o único dublado)
-    .sort((a, b) => filme(b) - filme(a) || nivel(label(a)) - nivel(label(b)) || vez(b) - vez(a) || grupo(a) - grupo(b) || dub(b) - dub(a) || (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || rank(label(a)) - rank(label(b)) || !!b.url - !!a.url || pessoas(label(b)) - pessoas(label(a)))
-    .filter((x, i, l) => filme(x) >= 2 || l.slice(0, i).filter(y => y.addon === x.addon && !!y.url === !!x.url && rank(label(y)) === rank(label(x)) && dub(y) === dub(x)).length < 3).map(x => ({
+  const sources = base.filter(x => filme(x) >= 2 || rank(label(x)) !== 2 || dub(x) > teto[!!x.url])   // 720p só se for a única dublada
+    // link direto SEMPRE primeiro; torrent é só reserva, mesmo que seja dublado ou já tenha funcionado
+    .sort((a, b) => !!b.url - !!a.url || filme(b) - filme(a) || nivel(label(a)) - nivel(label(b)) || vez(b) - vez(a) || grupo(a) - grupo(b) || dub(b) - dub(a) || (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || rank(label(a)) - rank(label(b)) || !!b.url - !!a.url || pessoas(label(b)) - pessoas(label(a)))
+    .filter((x, i, l) => filme(x) >= 2 || l.slice(0, i).filter(y => y.addon === x.addon && !!y.url === !!x.url && rank(label(y)) === rank(label(x)) && dub(y) === dub(x)).length < 3)
+    .filter(x => x.url || ++torrents <= 4)   // poucos torrents, para não ficar minutos tentando
+    .map(x => ({
     ...(x.url ? {} : { hash: x.infoHash, idx: x.fileIdx ?? -1, trackers: (x.sources || []).filter(t => t.startsWith('tracker:')).map(t => t.slice(8)).slice(0, 20) }),
     url: x.url || '', m: marca(x), headers: x.behaviorHints?.proxyHeaders?.request || {},
     name: [dubName(dubRank(label(x))), (label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.url ? '' : 'Torrent', x.addon].filter(Boolean).join(' · ') }));
@@ -294,7 +313,10 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   const start = pr && pr.d && pr.t / pr.d < 0.95 && (it.type !== 'tv' || (pr.s === s && pr.e === e)) ? pr.t : 0;
   const lista = it.type === 'tv' ? await listaEps(it, s) : null, atual = lista ? lista.all.findIndex(x => x[0] === s && x[1] === e) : -1;
   const minimo = ficha.min || (it.type === 'movie' ? 1200 : 180);   // vídeo mais curto que isso não é o filme
-  const res = await CsPlayer.play({ logo: await logoUrl(it), eps: lista?.labels || [], ep: atual, sources, start, title: it.title, min: minimo, max: ficha.max || 0, subs: [...subs.filter(x => /^(pob|por|pt)/i.test(x.lang)).slice(0, 6), ...subs.filter(x => /^en/i.test(x.lang)).slice(0, 2)].map(x => ({ url: x.url, lang: x.lang })) });
+  const logo = await logoUrl(it);
+  if (!tela.box.isConnected) return;
+  tela.box.remove();
+  const res = await CsPlayer.play({ logo, eps: lista?.labels || [], ep: atual, sources, start, title: it.title, min: minimo, max: ficha.max || 0, subs: [...subs.filter(x => /^(pob|por|pt)/i.test(x.lang)).slice(0, 6), ...subs.filter(x => /^en/i.test(x.lang)).slice(0, 2)].map(x => ({ url: x.url, lang: x.lang })) });
   if (res.fonte >= 0) lembraFonte(it.key, q, sources[res.fonte]?.m);
   if (res.failed) return say(`Nenhuma fonte abriu. ${res.why || ''}`);
   if (res.d >= minimo) {
@@ -312,6 +334,8 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
 const shown = q => { const e = document.querySelector(q); return !!e && !e.classList.contains('hidden'); };
 let saiu = 0;
 App.addListener('backButton', () => {
+  const carregando = document.querySelector('#cover');
+  if (carregando && !document.querySelector('.ask')) return carregando.remove();
   if (shown('#profiles') && !document.querySelector('.ask')) {
     const voltar = [...document.querySelectorAll('#profiles .btn.ghost')].find(x => x.textContent === 'Voltar');
     if (voltar) return voltar.click();
@@ -393,6 +417,8 @@ function diagModal() {
 // ---------------- a tela acompanha o foco do controle ----------------
 // rola na mão cada área rolável em volta do item (o scrollIntoView falhava na TV)
 addEventListener('DOMContentLoaded', () => {
+  const raiz = window.tvRoot;   // com a capa aberta, o controle fica só nela
+  window.tvRoot = () => (!document.querySelector('.ask') && document.querySelector('#cover')) || raiz();
   window.tvFocus = e => {
     e.setAttribute('tabindex', '-1'); e.focus({ preventScroll: true });
     for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {

@@ -81,9 +81,27 @@ public class PlayerActivity extends AppCompatActivity {
         if (!bad && p > 0) good = p;
         return bad;
     }
+    // travou várias vezes (6 marcas de 2 s em 90 s, sem pausa nem pulo): troca de fonte sozinho
+    private boolean tocou = false, manual = false;
+    private int trocas = 0;
+    private long ignoraAte = 0;
+    private final ArrayDeque<Long> paradas = new ArrayDeque<>();
+    private boolean travando() {
+        long agora = android.os.SystemClock.elapsedRealtime();
+        if (manual || trocas >= 3 || !tocou || sources.length() < 2 || agora < ignoraAte || !player.getPlayWhenReady() || player.getPlaybackState() != Player.STATE_BUFFERING) return false;
+        paradas.add(agora);
+        while (agora - paradas.peek() > 90000) paradas.remove();
+        return paradas.size() >= 6;
+    }
     private final Runnable watch = new Runnable() {
         @Override public void run() {
             if (player != null && player.getPlaybackState() == Player.STATE_READY) jumped();
+            if (player != null && travando()) {
+                trocas++;
+                Toast.makeText(PlayerActivity.this, "Essa fonte está travando. Trocando…", Toast.LENGTH_SHORT).show();
+                next();   // o open() já liga o vigia de novo
+                return;
+            }
             handler.postDelayed(this, 2000);
         }
     };
@@ -106,6 +124,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (gear != null) { gear.getLayoutParams().width = 0; gear.getLayoutParams().height = 0; gear.setPadding(0, 0, 0, 0); gear.setFocusable(false); }
         view.setShowNextButton(false);
         view.setShowPreviousButton(false);
+        view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);
         view.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
         shape = new Button(this);
         applyShape();
@@ -320,7 +339,7 @@ public class PlayerActivity extends AppCompatActivity {
                 List<String> parts = new ArrayList<>(Arrays.asList(sources.optJSONObject(i).optString("name").split(" · ")));
                 String badge = parts.get(0).equals("Dublado") || parts.get(0).equals("Talvez dublado") ? parts.remove(0) : null;
                 String main = parts.isEmpty() ? "Fonte " + (i + 1) : parts.remove(0);
-                row(main, android.text.TextUtils.join("  ·  ", parts), badge, i == index, () -> { sheet.dismiss(); index = n; tried = 0; open(); });
+                row(main, android.text.TextUtils.join("  ·  ", parts), badge, i == index, () -> { sheet.dismiss(); index = n; tried = 0; manual = true; open(); });
             }
         } else if (tab == IMG) {
             String[] names = { "Original", "16:9", "Cinema 21:9", "Preencher a tela" };
@@ -477,6 +496,8 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void open() {
         release();
+        tocou = false; paradas.clear();
+        duration = 0;   // a duração de uma fonte anterior não pode marcar a próxima como "funcionou"
         JSONObject s = sources.optJSONObject(index);
         if (s == null) { fail(); return; }
         if (!preparaTorrent(s)) { view.post(() -> next()); return; }
@@ -501,6 +522,9 @@ public class PlayerActivity extends AppCompatActivity {
         }
         view.setPlayer(player);
         player.addListener(new Player.Listener() {
+            @Override public void onPositionDiscontinuity(Player.PositionInfo de, Player.PositionInfo para, int razao) {
+                if (razao == Player.DISCONTINUITY_REASON_SEEK) { paradas.clear(); ignoraAte = android.os.SystemClock.elapsedRealtime() + 10000; }
+            }
             @Override public void onVideoSizeChanged(VideoSize v) { size = v; view.post(() -> applyShape()); }
             @Override public void onPlayerError(PlaybackException e) {
                 motivo = e.getErrorCodeName() + " (" + s.optString("name") + ")";
@@ -514,7 +538,7 @@ public class PlayerActivity extends AppCompatActivity {
                 if (state == Player.STATE_READY) {
                     long seg = player.getDuration() / 1000, min = data.optLong("min"), max = data.optLong("max");
                     if (seg > 0 && (seg < min || (max > 0 && seg > max))) { handler.removeCallbacks(timeout); motivo = "vídeo com duração errada"; view.post(() -> next()); return; }   // não é o filme
-                    handler.removeCallbacks(timeout); tried = 0;
+                    handler.removeCallbacks(timeout); tried = 0; tocou = true;
                 }
                 if (state == Player.STATE_ENDED) {
                     if (jumped()) { Toast.makeText(PlayerActivity.this, "A fonte falhou.", Toast.LENGTH_SHORT).show(); view.post(() -> next()); }
@@ -527,7 +551,7 @@ public class PlayerActivity extends AppCompatActivity {
         player.play();
         lastPos = -1; run = 0; good = position;
         handler.postDelayed(watch, 2000);
-        handler.postDelayed(timeout, ehTorrent ? 90000 : 30000);
+        handler.postDelayed(timeout, ehTorrent ? 45000 : 20000);
         handler.removeCallbacks(baixando);
         if (ehTorrent) handler.post(baixando);
     }
