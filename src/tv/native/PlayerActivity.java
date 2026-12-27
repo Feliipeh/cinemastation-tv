@@ -106,72 +106,56 @@ public class PlayerActivity extends AppCompatActivity {
         if (gear != null) { gear.getLayoutParams().width = 0; gear.getLayoutParams().height = 0; gear.setPadding(0, 0, 0, 0); gear.setFocusable(false); }
         view.setShowNextButton(false);
         view.setShowPreviousButton(false);
-        Button quality = new Button(this);
-        quality.setText("Qualidade");
-        quality.setOnClickListener(v -> panel(QUAL));
-        Button audio = new Button(this);
-        audio.setText("Áudio");
-        audio.setOnClickListener(v -> panel(AUDIO));
-        view.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);   // proporção original
+        view.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
         shape = new Button(this);
-        shape.setOnClickListener(v -> panel(IMG));
         applyShape();
         android.widget.LinearLayout top = new android.widget.LinearLayout(this);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(24, 16, 24, 16);
-        Button back = new Button(this);
-        back.setText("\u2190");
-        back.setTextSize(26);
-        back.setOnClickListener(v -> finish());
-        android.widget.TextView name = new android.widget.TextView(this);
-        name.setText(data.optString("title"));
-        name.setTextColor(0xFFFFFFFF);
-        name.setTextSize(18);
-        final String logo = data.optString("logo");
-        if (!logo.isEmpty()) new Thread(() -> {
-            try (java.io.InputStream in = new java.net.URL(logo).openStream()) {
-                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeStream(in);
-                if (bmp == null) return;
-                float dp = getResources().getDisplayMetrics().density;
-                float k = Math.min(40 * dp / bmp.getHeight(), 160 * dp / bmp.getWidth());
-                android.graphics.drawable.BitmapDrawable art = new android.graphics.drawable.BitmapDrawable(getResources(), bmp);
-                art.setBounds(0, 0, Math.round(bmp.getWidth() * k), Math.round(bmp.getHeight() * k));
-                runOnUiThread(() -> { name.setText(""); name.setCompoundDrawables(art, null, null, null); });
-            } catch (Exception ignored) { }   // sem logo, fica o nome
-        }).start();
-        top.addView(back);
-        top.addView(name, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+        top.setPadding(dp(24), dp(16), dp(24), 0);
         final org.json.JSONArray eps = data.optJSONArray("eps");
         final int ep = data.optInt("ep", -1);
-        if (eps != null && eps.length() > 0) {
-            Button list = new Button(this);
-            list.setText("Episódios");
-            list.setOnClickListener(v -> panel(EPS));
-            Button nextEp = new Button(this);
-            nextEp.setText("Próximo ▸");
-            nextEp.setOnClickListener(v -> { goTo = ep + 1; finish(); });
-            for (Button x : new Button[] { list, nextEp }) {
-                x.setBackgroundResource(android.R.drawable.list_selector_background);
-                x.setTextColor(0xFFFFFFFF);
-            }
-            top.addView(list);
-            if (ep >= 0 && ep + 1 < eps.length()) top.addView(nextEp);
-        }
-        Button legenda = new Button(this);
-        legenda.setText("Legendas");
-        legenda.setTextColor(0xFFFFFFFF);
-        legenda.setBackgroundResource(android.R.drawable.list_selector_background);
-        legenda.setOnClickListener(v -> panel(SUBS));
-        top.addView(audio);
-        top.addView(legenda);
-        top.addView(quality);
-        top.addView(shape);
-        for (Button x : new Button[] { back, audio, shape, quality }) { x.setBackgroundResource(android.R.drawable.list_selector_background); x.setTextColor(0xFFFFFFFF); }
+        top.addView(pill("\u2039", v -> finish()));
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        top.addView(pill("Imagem", v -> panel(IMG)));
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setGravity(Gravity.CENTER);
+        bottom.addView(pill("Áudio e legendas", v -> audioSubs()));
+        if (eps != null && eps.length() > 0) bottom.addView(pill("Episódios", v -> panel(EPS)));
+        bottom.addView(pill("Qualidade", v -> panel(QUAL)));
+        if (eps != null && ep >= 0 && ep + 1 < eps.length()) bottom.addView(pill("Próximo episódio", v -> { goTo = ep + 1; finish(); }));
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        TextView name = label(data.optString("title").toUpperCase(new Locale("pt", "BR")), 22, 0xFFFFFFFF);
+        name.setTypeface(null, android.graphics.Typeface.BOLD);
+        name.setLetterSpacing(0.1f);
+        info.addView(name);
+        if (eps != null && ep >= 0) info.addView(label(eps.optString(ep), 13, 0xFFBBBBBB));
         androidx.media3.ui.DefaultTimeBar bar = view.findViewById(androidx.media3.ui.R.id.exo_progress);
         if (bar != null) { bar.setPlayedColor(0xFFFFFFFF); bar.setScrubberColor(0xFFFFFFFF); }
-        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> top.setVisibility(v));
+        View foot = view.findViewById(androidx.media3.ui.R.id.exo_bottom_bar);
+        if (foot != null) foot.setAlpha(0f);
+        TextView left = label("", 13, 0xFFFFFFFF);
+        handler.post(new Runnable() { @Override public void run() {
+            if (isDestroyed()) return;
+            if (player != null && player.getDuration() > 0) {
+                long s = Math.max(0, player.getDuration() - player.getCurrentPosition()) / 1000;
+                left.setText(s >= 3600 ? String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String.format(Locale.US, "%d:%02d", s / 60, s % 60));
+            }
+            handler.postDelayed(this, 500);
+        } });
+        FrameLayout over = new FrameLayout(this);
+        FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        ip.setMargins(dp(24), 0, dp(120), dp(84));
+        over.addView(info, ip);
+        FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        tp.setMargins(0, 0, dp(24), dp(84));
+        over.addView(left, tp);
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-1, dp(44), Gravity.BOTTOM);
+        bp.bottomMargin = dp(6);
+        over.addView(bottom, bp);
+        over.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> over.setVisibility(v));
         root.addView(view);
-        root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        root.addView(over);
         setContentView(root);
         open();
     }
@@ -216,6 +200,54 @@ public class PlayerActivity extends AppCompatActivity {
         t.setText(text); t.setTextSize(sp); t.setTextColor(color);
         t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         return t;
+    }
+
+    // botão do player: transparente; escolhido no controle remoto fica branco
+    private TextView pill(String text, View.OnClickListener click) {
+        TextView t = label(text, 14, 0xFFFFFFFF);
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(18), dp(8), dp(18), dp(8));
+        t.setFocusable(true);
+        android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
+        bg.addState(new int[] { android.R.attr.state_focused }, round(0xFFFFFFFF, 22));
+        bg.addState(new int[] { android.R.attr.state_pressed }, round(0x44FFFFFF, 22));
+        bg.addState(new int[] { }, round(0, 22));
+        t.setBackground(bg);
+        t.setTextColor(new android.content.res.ColorStateList(new int[][] { { android.R.attr.state_focused }, { } }, new int[] { 0xFF000000, 0xFFFFFFFF }));
+        t.setOnClickListener(click);
+        return t;
+    }
+
+    private void audioSubs() {
+        if (sheet != null && sheet.isShowing()) sheet.dismiss();
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(10), dp(12), dp(10), dp(12));
+        box.setBackground(round(0xF5121418, 16));
+        LinearLayout old = list;
+        for (int c = 0; c < 2; c++) {
+            list = new LinearLayout(this);
+            list.setOrientation(LinearLayout.VERTICAL);
+            TextView h = label(c == 0 ? "ÁUDIO" : "LEGENDAS", 12, 0xFFA8A8A8);
+            h.setPadding(dp(12), 0, 0, dp(6));
+            list.addView(h);
+            trackRows(c == 0 ? C.TRACK_TYPE_AUDIO : C.TRACK_TYPE_TEXT);
+            if (c == 1) row("Tamanho e sincronia", "", null, false, () -> { sheet.dismiss(); panel(SYNC); });
+            else row("Procurar dublado", "", null, false, () -> { sheet.dismiss(); panel(QUAL); });
+            ScrollView sc = new ScrollView(this);
+            sc.addView(list);
+            box.addView(sc, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        list = old;
+        sheet = new AlertDialog.Builder(this).create();
+        sheet.setView(box, 0, 0, 0, 0);
+        sheet.show();
+        android.view.Window w = sheet.getWindow();
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+        w.setGravity(Gravity.BOTTOM | Gravity.END);
+        w.setLayout(Math.min(dp(520), getResources().getDisplayMetrics().widthPixels - dp(24)), -2);
+        // o painel com abas precisa ser recriado na próxima vez
+        sheet.setOnDismissListener(x -> { if (sheet == x) sheet = null; });
     }
 
     private void panel(int tab) {
