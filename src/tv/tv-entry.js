@@ -277,8 +277,10 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   const dub = x => localStorage.getItem('cs:audio') !== 'orig' ? dubRank(label(x)) : 0;
   const base = q === 'hd' && hd.length ? hd : boas;
   const melhorHd = Math.max(-1, ...base.filter(x => rank(label(x)) <= 1).map(dub));
+  const grupo = x => (dub(x) === 2 ? 0 : 2) + (x.url ? 0 : 1);
   const sources = base.filter(x => rank(label(x)) !== 2 || dub(x) > melhorHd)   // 720p só se for a única dublada
-    .sort((a, b) => dub(b) - dub(a) || (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || rank(label(a)) - rank(label(b)) || !!b.url - !!a.url || pessoas(label(b)) - pessoas(label(a)))
+    // link direto primeiro; torrent é reserva (só passa na frente se for o único dublado)
+    .sort((a, b) => grupo(a) - grupo(b) || dub(b) - dub(a) || (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || rank(label(a)) - rank(label(b)) || !!b.url - !!a.url || pessoas(label(b)) - pessoas(label(a)))
     .filter((x, i, l) => l.slice(0, i).filter(y => y.addon === x.addon && !!y.url === !!x.url && rank(label(y)) === rank(label(x)) && dub(y) === dub(x)).length < 3).map(x => ({
     ...(x.url ? {} : { hash: x.infoHash, idx: x.fileIdx ?? -1, trackers: (x.sources || []).filter(t => t.startsWith('tracker:')).map(t => t.slice(8)).slice(0, 20) }),
     url: x.url || '', headers: x.behaviorHints?.proxyHeaders?.request || {},
