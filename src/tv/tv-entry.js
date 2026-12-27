@@ -244,6 +244,7 @@ const ask = async (bases, kind, type, id, qual) => (await esperaCurta(bases.map(
   } catch { return []; }
 }), v => kind !== 'stream' && v.length > 0)).flat().filter(x => /^https?:\/\//i.test(x.url || '') || /^[a-f0-9]{40}$/i.test(x.infoHash || ''));
 const pessoas = l => +((l.match(/👤\s*(\d+)/) || [])[1] ?? 1);   // quantos estão compartilhando o torrent
+const nivel = l => (/2160|\b4k\b|\buhd\b|1080/i.test(l) ? 0 : /720|480|360/.test(l) ? 2 : 1);   // 1080p ou mais vem sempre antes
 const rank = l => (/2160|\b4k\b|\buhd\b/i.test(l) ? 0 : /1080/.test(l) ? 1 : /720/.test(l) ? 2 : 3);   // 4K primeiro
 // 2 = dublado em português, 1 = dual/multi áudio (pode ter português), 0 = sem indicação
 const dubRank = l => {
@@ -280,7 +281,7 @@ window.TV_PLAY = async (it, s = 1, e = 1) => {
   const grupo = x => (dub(x) === 2 ? 0 : 2) + (x.url ? 0 : 1);
   const sources = base.filter(x => rank(label(x)) !== 2 || dub(x) > melhorHd)   // 720p só se for a única dublada
     // link direto primeiro; torrent é reserva (só passa na frente se for o único dublado)
-    .sort((a, b) => grupo(a) - grupo(b) || dub(b) - dub(a) || (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || rank(label(a)) - rank(label(b)) || !!b.url - !!a.url || pessoas(label(b)) - pessoas(label(a)))
+    .sort((a, b) => nivel(label(a)) - nivel(label(b)) || grupo(a) - grupo(b) || dub(b) - dub(a) || (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || rank(label(a)) - rank(label(b)) || !!b.url - !!a.url || pessoas(label(b)) - pessoas(label(a)))
     .filter((x, i, l) => l.slice(0, i).filter(y => y.addon === x.addon && !!y.url === !!x.url && rank(label(y)) === rank(label(x)) && dub(y) === dub(x)).length < 3).map(x => ({
     ...(x.url ? {} : { hash: x.infoHash, idx: x.fileIdx ?? -1, trackers: (x.sources || []).filter(t => t.startsWith('tracker:')).map(t => t.slice(8)).slice(0, 20) }),
     url: x.url || '', headers: x.behaviorHints?.proxyHeaders?.request || {},
