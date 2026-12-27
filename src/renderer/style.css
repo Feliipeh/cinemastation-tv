@@ -378,3 +378,16 @@ html:not(.phone) .page>.catbar{margin-top:-40px}
 /* selo de episódio novo */
 .cnovo{position:absolute;top:8px;left:8px;background:#e11d48;color:#fff;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:800;letter-spacing:.5px;box-shadow:0 2px 8px #0009;z-index:4;pointer-events:none}
 .cbadge:not(:empty)~.cnovo{left:36px}
+
+/* aba Em breve */
+html:not(.phone) #tabs a[data-page=soon]::before{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 2h2v2h6V2h2v2h4v18H3V4h4zM5 10v10h14V10z'/%3E%3C/svg%3E")}
+.soon>h1{margin:0 4vw 14px}.soon h2{margin:26px 4vw 12px;font-size:18px}.soon .empty{margin:20px 4vw}
+.soonbar{display:flex;gap:8px;margin:0 4vw}
+.soonbar button{padding:8px 18px;border-radius:30px;border:1px solid #ffffff26;background:#0e0d16cc;color:#e4e2f0;font:inherit;cursor:pointer}
+.soonbar button.on{border-color:transparent;background:linear-gradient(135deg,#ff3d6e,#ffa24c);color:#fff;font-weight:700}
+.soongrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 14px;padding:0 4vw}
+.soonitem{display:flex;flex-direction:column;gap:4px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;min-width:0;border-radius:10px}
+.soonitem .poster{position:relative;width:100%;height:auto;aspect-ratio:2/3;border-radius:10px;background-size:cover;background-position:center}
+.soonitem:hover .poster,.soonitem:focus .poster{outline:3px solid #fff}
+.soondata{font-size:12px;font-weight:800;color:#ff8a70}.soonitem b{font-size:13px;line-height:1.25}.soonitem small{font-size:12px;opacity:.7}
+.phone .soongrid{grid-template-columns:repeat(3,1fr);gap:14px 10px;padding:0 10px}

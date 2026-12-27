@@ -360,13 +360,86 @@ function profileBar(active) {
 // ---------- páginas ----------
 let PAGE = 'home', QUERY = '';
 const main = $('#main');
+// ---------- Em breve: o que ainda vai estrear e onde ----------
+let soonSel = 'movie';
+const soonCache = {};
+const maisDias = n => localDate(new Date(Date.now() + n * 864e5));
+const ehAnime = r => r.original_language === 'ja' && (r.genre_ids || r.genres?.map(g => g.id) || []).includes(16);
+const STREAMING = /netflix|prime video|amazon|disney|hbo|\bmax\b|apple|paramount|globoplay|hulu|peacock|crunchyroll/i;
+const assinatura = d => (d['watch/providers']?.results?.BR?.flatrate || []).slice(0, 2).map(p => p.provider_name).join(', ');
+async function acha(tipo, params, paginas = 1) {
+  const l = [];
+  for (let page = 1; page <= paginas; page++) { const r = await T(`/discover/${tipo}`, { ...params, sort_by: 'popularity.desc', page }); if (r.error) throw new Error(r.error); l.push(...(r.results || [])); }
+  return l;
+}
+async function fichas(tipo, ids) {
+  const out = [], l = [...new Set(ids)];
+  for (let i = 0; i < l.length; i += 6) out.push(...await Promise.all(l.slice(i, i + 6).map(id => T(`/${tipo}/${id}`, { append_to_response: tipo === 'movie' ? 'release_dates,watch/providers' : 'watch/providers' }).catch(() => null))));
+  return out.filter(d => d && !d.error && d.poster_path);
+}
+function estreiaFilme(d, anime) {
+  const hoje = localDate(), datas = pais => (d.release_dates?.results?.find(x => x.iso_3166_1 === pais)?.release_dates || []).filter(x => [2, 3, 4].includes(x.type)).map(x => ({ ...x, dia: x.release_date.slice(0, 10) })).sort((a, b) => a.dia.localeCompare(b.dia));
+  let l = datas('BR'), pais = '';
+  if (!l.length && anime) { l = datas('JP'); pais = ' no Japão'; }
+  if (!l.length || l[0].dia < hoje) return null;   // já saiu (relançamento não conta)
+  const x = l[0], onde = x.type === 4 ? `Streaming/digital: ${assinatura(d) || x.note || 'plataforma a confirmar'}` : 'Nos cinemas';
+  return { it: norm(d, 'movie'), dia: x.dia, onde: onde + pais };
+}
+function estreiaSerie(d, anime) {
+  const hoje = localDate(), t = (d.seasons || []).filter(s => s.season_number > 0 && s.air_date >= hoje).sort((a, b) => a.air_date.localeCompare(b.air_date))[0];
+  const dia = t?.air_date || (d.first_air_date >= hoje ? d.first_air_date : ''); if (!dia) return null;
+  const rede = (d.networks || []).slice(0, 2).map(n => n.name).join(', '), sub = assinatura(d);
+  const onde = sub ? `Streaming: ${sub}` : !rede ? 'Onde: a confirmar' : STREAMING.test(rede) ? `Streaming: ${rede}` : anime ? `TV no Japão: ${rede}` : `TV: ${rede}`;
+  return { it: norm(d, 'tv'), dia, onde, tag: t?.season_number > 1 ? `Temporada ${t.season_number}` : 'Estreia' };
+}
+async function emBreve(kind) {
+  const c = soonCache[kind]; if (c && Date.now() - c.t < 6 * 3600e3) return c.l;
+  const hoje = localDate(), anime = kind === 'anime', ja = anime ? { with_genres: 16, with_original_language: 'ja' } : {};
+  let l = [];
+  if (kind !== 'tv') {
+    const base = anime ? { ...ja, 'primary_release_date.gte': hoje, 'primary_release_date.lte': maisDias(270) } : { region: 'BR', 'release_date.gte': hoje, 'release_date.lte': maisDias(180), with_release_type: '2|3|4' };
+    const achados = (await acha('movie', base, anime ? 1 : 2)).filter(r => anime || !ehAnime(r));
+    l.push(...(await fichas('movie', achados.map(r => r.id))).map(d => estreiaFilme(d, anime)));
+  }
+  if (kind !== 'movie') {
+    const extra = anime ? ja : { without_genres: '10763,10764,10767' };
+    const novas = await acha('tv', { ...extra, 'first_air_date.gte': hoje, 'first_air_date.lte': maisDias(180) }, 2);
+    const voltando = await acha('tv', { ...extra, 'air_date.gte': hoje, 'air_date.lte': maisDias(90), 'first_air_date.lte': hoje }, 3);
+    // séries da pessoa: nova temporada aparece mesmo que não seja das mais populares
+    const minhas = [...new Set([...ST.list, ...Object.keys(ST.eps)])].map(k => ST.items[k]).filter(i => i?.type === 'tv').map(i => i.id);
+    const ids = [...novas, ...voltando].filter(r => anime || !ehAnime(r)).map(r => r.id);
+    l.push(...(await fichas('tv', [...minhas, ...ids])).filter(d => ehAnime(d) === anime).map(d => estreiaSerie(d, anime)));
+  }
+  l = l.filter(Boolean).sort((a, b) => a.dia.localeCompare(b.dia));
+  soonCache[kind] = { t: Date.now(), l }; return l;
+}
+function pageSoon() {
+  const kind = soonSel, corpo = el('div', {}, el('div', { class: 'empty' }, 'Carregando estreias…'));
+  const chips = el('div', { class: 'soonbar' }, ...[['movie', 'Filmes'], ['tv', 'Séries'], ['anime', 'Animes']].map(([id, nome]) => el('button', { class: id === kind ? 'on' : '', onclick: () => { soonSel = id; go('soon'); } }, nome)));
+  main.append(el('div', { class: 'page soon' }, el('h1', {}, 'Em breve'), chips, corpo));
+  emBreve(kind).then(l => {
+    if (!corpo.isConnected) return;
+    corpo.innerHTML = ''; if (!l.length) return corpo.append(el('div', { class: 'empty' }, 'Nenhuma estreia anunciada por enquanto.'));
+    let mes = '', grade;
+    l.forEach(x => {
+      const data = new Date(x.dia + 'T12:00:00'), m = data.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+      if (m !== mes) { mes = m; grade = el('div', { class: 'soongrid' }); corpo.append(el('h2', {}, m[0].toUpperCase() + m.slice(1)), grade); }
+      remember(x.it);
+      const p = el('div', { class: 'poster' }); paint(p, x.it);
+      grade.append(el('button', { class: 'soonitem', onclick: () => openDetails(x.it) }, p,
+        el('span', { class: 'soondata' }, data.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + (x.tag ? ` · ${x.tag}` : '')),
+        el('b', {}, x.it.title), el('small', {}, x.onde)));
+    });
+  }).catch(() => { if (corpo.isConnected) corpo.replaceChildren(el('div', { class: 'empty' }, 'Não consegui carregar as estreias. Abra a aba de novo para tentar.')); });
+}
+
 function go(page, q) {
   PAGE = page; QUERY = q || ''; main.scrollTop = 0; document.getElementById('selbar')?.remove();
   const tabKey = page === 'night' ? 'list' : page;
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.page === tabKey)); $('#gear').classList.toggle('on', ['diary', 'retro', 'trophies'].includes(page));
   main.innerHTML = '';
   atualizaNovos().catch(() => {});
-  ({ anime: pageAnime, night: pageNight, retro: pageRetro, trophies: pageTrophies, home: () => pageHome('all'), tv: () => pageHome('tv'), movie: () => pageHome('movie'), list: pageList, diary: pageDiary, search: pageSearch, ai: pageAI }[page])();
+  ({ soon: pageSoon, anime: pageAnime, night: pageNight, retro: pageRetro, trophies: pageTrophies, home: () => pageHome('all'), tv: () => pageHome('tv'), movie: () => pageHome('movie'), list: pageList, diary: pageDiary, search: pageSearch, ai: pageAI }[page])();
 }
 async function loadHero(kind, host) {
   const ep = kind === 'tv' ? '/trending/tv/day' : kind === 'movie' ? '/trending/movie/day' : '/trending/all/day';
