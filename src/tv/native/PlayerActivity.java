@@ -147,8 +147,25 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         return dir;
     }
 
+    // anota cada passo: se o app morrer, ao reabrir ele mostra onde parou
+    private void etapa(String passo) {
+        getSharedPreferences("cs", MODE_PRIVATE).edit().putString("tocando", data.optString("title") + " | parou em: " + passo).commit();
+    }
+    // últimos avisos e erros do mpv, para o mesmo relatório
+    private final ArrayDeque<String> linhas = new ArrayDeque<>();
+    private final MPVLib.LogObserver registro = (prefixo, nivel, texto) -> {
+        if (nivel > 30) return;
+        synchronized (linhas) {
+            linhas.add(prefixo + ": " + texto.trim());
+            while (linhas.size() > 8) linhas.remove();
+            getSharedPreferences("cs", MODE_PRIVATE).edit().putString("log", android.text.TextUtils.join("\n", linhas)).commit();
+        }
+    };
+
     private boolean criaMpv() {
         try {
+            getSharedPreferences("cs", MODE_PRIVATE).edit().remove("log").remove("erro").commit();
+            etapa("carregando o mpv");
             mpv = MPVLib.create(this);
             if (mpv == null) { motivo = "o mpv não iniciou"; return false; }
             String[][] op = {
@@ -161,7 +178,10 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
                 { "ytdl", "no" },
                 { "sub-scale", String.valueOf(subScale()) }, { "force-window", "no" }, { "idle", "yes" }
             };
+            mpv.addLogObserver(registro);
+            etapa("configurando o mpv");
             for (String[] x : op) mpv.setOptionString(x[0], x[1]);
+            etapa("iniciando o mpv");
             mpv.init();
             mpv.addObserver(this);
             for (String n : new String[] { "time-pos", "duration" }) mpv.observeProperty(n, MPVLib.MpvFormat.MPV_FORMAT_DOUBLE);
@@ -248,6 +268,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
     private boolean abriu = false;
     @Override public void surfaceCreated(SurfaceHolder h) {
         if (mpv == null) return;
+        etapa("ligando a tela");
         mpv.attachSurface(h.getSurface());
         mpv.setOptionString("force-window", "yes");
         set("vo", "gpu");
@@ -290,6 +311,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
             else if (id == MPVLib.MpvEvent.MPV_EVENT_SEEK) { paradas.clear(); ignoraAte = android.os.SystemClock.elapsedRealtime() + 10000; }
             else if (id == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED && comecou) {
                 carregou = true; tried = 0;
+                etapa("tocando " + sources.optJSONObject(index).optString("name"));
                 handler.removeCallbacks(timeout);
                 for (String[] l : legendas) poeLegenda(l);
                 confere();
@@ -592,7 +614,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         parar();
         JSONObject s = sources.optJSONObject(index);
         if (s == null) { fail(); return; }
-        getSharedPreferences("cs", MODE_PRIVATE).edit().putString("tocando", data.optString("title") + " | " + s.optString("name")).commit();
+        etapa("preparando a fonte " + s.optString("name"));
         if (!preparaTorrent(s)) { handler.post(() -> next()); return; }
         boolean ehTorrent = s.has("hash");
         set("network-timeout", ehTorrent ? "90" : "20");   // no torrent o pedaço pode demorar a chegar
@@ -602,6 +624,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         set("start", String.valueOf((long) position));
         set("pause", "no");
         lastPos = -1; run = 0; good = position;
+        etapa("abrindo " + s.optString("name"));
         cmd("loadfile", s.optString("url"), "replace");
         handler.postDelayed(watch, 2000);
         handler.postDelayed(timeout, ehTorrent ? 45000 : 50000);
@@ -663,6 +686,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         handler.removeCallbacks(esconde);
         if (mpv == null) return;
         mpv.removeObserver(this);
+        mpv.removeLogObserver(registro);
         mpv.destroy();
         mpv = null;
     }

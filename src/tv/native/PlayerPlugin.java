@@ -7,7 +7,7 @@ import com.getcapacitor.annotation.*;
 
 @CapacitorPlugin(name = "CsPlayer")
 public class PlayerPlugin extends Plugin {
-    static final int SHELL = 27;   // aumente quando mudar código Java: o app baixa o APK novo sozinho
+    static final int SHELL = 28;   // aumente quando mudar código Java: o app baixa o APK novo sozinho
 
     @PluginMethod
     public void shell(PluginCall call) { JSObject o = new JSObject(); o.put("v", SHELL); call.resolve(o); }
@@ -33,12 +33,30 @@ public class PlayerPlugin extends Plugin {
         if (android.os.Build.VERSION.SDK_INT >= 30 && (!tocando.isEmpty() || !erro.isEmpty())) {
             android.app.ActivityManager am = (android.app.ActivityManager) getContext().getSystemService(android.content.Context.ACTIVITY_SERVICE);
             java.util.List<android.app.ApplicationExitInfo> l = am.getHistoricalProcessExitReasons(null, 0, 1);
-            if (!l.isEmpty()) motivo = "código " + l.get(0).getReason() + ", status " + l.get(0).getStatus() + ", " + l.get(0).getDescription() + ", memória " + l.get(0).getPss() / 1024 + " MB";
+            if (!l.isEmpty()) motivo = "código " + l.get(0).getReason() + ", status " + l.get(0).getStatus() + ", " + l.get(0).getDescription() + ", memória " + l.get(0).getPss() / 1024 + " MB" + rastro(l.get(0));
         }
-        prefs().edit().remove("tocando").remove("erro").apply();
+        String log = prefs().getString("log", "");
+        prefs().edit().remove("tocando").remove("erro").remove("log").apply();
         JSObject o = new JSObject();
-        o.put("texto", tocando.isEmpty() && erro.isEmpty() ? "" : "Tocando: " + tocando + "\nAndroid " + android.os.Build.VERSION.RELEASE + " (" + android.os.Build.MODEL + ")\nMotivo: " + motivo + "\n" + erro);
+        o.put("texto", tocando.isEmpty() && erro.isEmpty() ? "" : "Tocando: " + tocando + "\nAndroid " + android.os.Build.VERSION.RELEASE + " (" + android.os.Build.MODEL + ")\nMotivo: " + motivo + "\n" + erro + "\n" + log);
         call.resolve(o);
+    }
+
+    // nomes das bibliotecas e mensagem de erro guardados pelo Android na queda (Android 12+)
+    @androidx.annotation.RequiresApi(30)
+    private String rastro(android.app.ApplicationExitInfo info) {
+        try (java.io.InputStream in = info.getTraceInputStream()) {
+            if (in == null) return "";
+            java.util.LinkedHashSet<String> achados = new java.util.LinkedHashSet<>();
+            StringBuilder t = new StringBuilder();
+            for (int c, n = 0; (c = in.read()) >= 0 && n < 2000000 && achados.size() < 14; n++) {
+                if (c >= 32 && c < 127) { t.append((char) c); continue; }
+                String s = t.toString();
+                t.setLength(0);
+                if (s.matches("(?i).*(abort|jni|fatal|libmpv|libplayer|libav|libtorrent|libc\\+\\+|mpv).*")) achados.add(s.length() > 160 ? s.substring(0, 160) : s);
+            }
+            return "\n" + android.text.TextUtils.join("\n", achados);
+        } catch (Exception e) { return ""; }
     }
 
     @PluginMethod

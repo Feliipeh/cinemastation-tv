@@ -67,6 +67,8 @@ dependencies {
     implementation 'org.libtorrent4j:libtorrent4j-android-arm:2.1.0-39'
     implementation 'org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39'
 }
+// sem modo de depuração: nele o Android derruba o app por falhas pequenas da parte nativa
+android.buildTypes.debug.debuggable false
 // só os processadores de TV e celular, para o APK não ficar gigante
 android.defaultConfig.ndk.abiFilters 'armeabi-v7a', 'arm64-v8a'
 `);
