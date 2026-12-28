@@ -31,10 +31,44 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
 
     // os outros modos forçam um formato
     private void applyShape() {
+        if (direto) { ajustaTela(); return; }
         set("video-aspect-override", mode == 1 ? "16:9" : mode == 2 ? "2.39" : "no");
         set("panscan", mode == 3 ? "1.0" : "0.0");
     }
     private String motivo = "";
+
+    // TV: o aparelho decodifica e joga direto na tela, sem passar pela GPU (fraca na maioria das TVs)
+    private boolean direto = false;
+    private TextView legenda;
+    private int conferidas = 0;
+    private boolean ehTv() {
+        android.app.UiModeManager u = (android.app.UiModeManager) getSystemService(UI_MODE_SERVICE);
+        return u != null && u.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION;
+    }
+    // no modo direto a imagem estica até o tamanho da área: a área precisa ter o formato do vídeo
+    private void ajustaTela() {
+        if (video == null || mpv == null) return;
+        View pai = (View) video.getParent();
+        String w = get("video-params/dw"), h = get("video-params/dh");
+        if (pai == null || pai.getWidth() == 0 || w == null || h == null) return;
+        double tela = pai.getWidth() / (double) pai.getHeight();
+        double r = mode == 1 ? 16.0 / 9 : mode == 2 ? 2.39 : Double.parseDouble(w) / Double.parseDouble(h);
+        boolean porLargura = mode == 3 ? r < tela : r > tela;
+        int lw = porLargura ? pai.getWidth() : (int) Math.round(pai.getHeight() * r);
+        int lh = porLargura ? (int) Math.round(pai.getWidth() / r) : pai.getHeight();
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) video.getLayoutParams();
+        if (p.width != lw || p.height != lh) { p.width = lw; p.height = lh; p.gravity = Gravity.CENTER; video.setLayoutParams(p); }
+    }
+    // o aparelho não decodifica este formato direto: volta para o modo completo na mesma fonte
+    private void modoCompleto() {
+        direto = false;
+        legenda.setText("");
+        set("hwdec", "mediacodec,mediacodec-copy");
+        set("vo", "gpu");
+        video.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
+        applyShape();
+        open();
+    }
     private android.content.ServiceConnection ligacao;
 
     private void soltaTorrent() {
@@ -118,6 +152,15 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
     private final Runnable watch = new Runnable() {
         @Override public void run() {
             if (carregou && !esperandoCache && !pausado) jumped();
+            if (direto && carregou) {
+                ajustaTela();
+                if (!esperandoCache && !pausado && tempo > 0 && !"mediacodec".equals(get("hwdec-current")) && ++conferidas >= 3) {
+                    if (tempo > 1) position = tempo;
+                    carregou = false;   // mantém a posição guardada acima
+                    modoCompleto();
+                    return;
+                }
+            }
             if (travando()) {
                 trocas++;
                 Toast.makeText(PlayerActivity.this, "Essa fonte está travando. Trocando…", Toast.LENGTH_SHORT).show();
@@ -194,8 +237,8 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
             mpv = MPVLib.create(this);
             if (mpv == null) { motivo = "o mpv não iniciou"; return false; }
             String[][] op = {
-                { "config", "yes" }, { "config-dir", pastaMpv().getAbsolutePath() }, { "profile", "fast" }, { "vo", "gpu" }, { "gpu-context", "android" }, { "opengl-es", "yes" },
-                { "hwdec", "mediacodec,mediacodec-copy" }, { "ao", "audiotrack,opensles" },
+                { "config", "yes" }, { "config-dir", pastaMpv().getAbsolutePath() }, { "profile", "fast" }, { "vo", direto ? "mediacodec_embed,gpu" : "gpu" }, { "gpu-context", "android" }, { "opengl-es", "yes" },
+                { "hwdec", direto ? "mediacodec" : "mediacodec,mediacodec-copy" }, { "ao", "audiotrack,opensles" },
                 { "alang", "pt,por,pob,pt-BR,en" }, { "slang", "pt,por,pob" },
                 { "keep-open", "yes" }, { "network-timeout", "20" }, { "cache", "yes" }, { "cache-pause-wait", "6" },
                 { "demuxer-max-bytes", "64MiB" }, { "demuxer-max-back-bytes", "32MiB" },
@@ -211,6 +254,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
             mpv.addObserver(this);
             for (String n : new String[] { "time-pos", "duration" }) mpv.observeProperty(n, MPVLib.MpvFormat.MPV_FORMAT_DOUBLE);
             for (String n : new String[] { "pause", "paused-for-cache", "eof-reached" }) mpv.observeProperty(n, MPVLib.MpvFormat.MPV_FORMAT_FLAG);
+            mpv.observeProperty("sub-text", MPVLib.MpvFormat.MPV_FORMAT_STRING);
             return true;
         } catch (Throwable e) { motivo = "o mpv não funciona neste aparelho: " + e.getClass().getSimpleName(); return false; }
     }
@@ -225,12 +269,20 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
             sources = data.getJSONArray("sources");
             position = data.optDouble("start", 0);
         } catch (Exception e) { finish(); return; }
+        direto = getSharedPreferences("cs", MODE_PRIVATE).getBoolean("direto", ehTv());
         if (!criaMpv()) { fail(); return; }
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
         video = new SurfaceView(this);
         video.getHolder().addCallback(this);
         root.addView(video, new FrameLayout.LayoutParams(-1, -1));
+        legenda = label("", 22 * subScale(), 0xFFFFFFFF);
+        legenda.setSingleLine(false);
+        legenda.setGravity(Gravity.CENTER);
+        legenda.setShadowLayer(6, 0, 2, 0xFF000000);
+        FrameLayout.LayoutParams lg = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        lg.setMargins(dp(48), 0, dp(48), dp(32));
+        root.addView(legenda, lg);
         LinearLayout top = new LinearLayout(this);
         top.setPadding(dp(24), dp(16), dp(24), 0);
         final JSONArray eps = data.optJSONArray("eps");
@@ -296,7 +348,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         etapa("ligando a tela");
         mpv.attachSurface(h.getSurface());
         mpv.setOptionString("force-window", "yes");
-        set("vo", "gpu");
+        set("vo", direto ? "mediacodec_embed" : "gpu");
         if (!abriu) { abriu = true; open(); }
     }
     @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int alt) { set("android-surface-size", w + "x" + alt); }
@@ -308,9 +360,13 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
     }
 
     // ---------- avisos do mpv (chegam fora da tela principal) ----------
-    @Override public void eventProperty(String n) { }
+    @Override public void eventProperty(String n) {
+        if (n.equals("sub-text")) handler.post(() -> { if (legenda != null) legenda.setText(""); });
+    }
     @Override public void eventProperty(String n, long v) { }
-    @Override public void eventProperty(String n, String v) { }
+    @Override public void eventProperty(String n, String v) {
+        if (n.equals("sub-text")) handler.post(() -> { if (legenda != null) legenda.setText(direto && v != null ? v : ""); });
+    }
     @Override public void eventProperty(String n, double v) {
         handler.post(() -> {
             if (mpv == null || !comecou) return;
@@ -539,6 +595,11 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
                 final int n = i;
                 row(names[i], i == 0 && w != null && h != null ? w + "x" + h : "", null, i == mode, () -> { mode = n; applyShape(); fill(IMG); });
             }
+            row("Desempenho", direto ? "Leve (TV)" : "Completo", null, false, () -> {
+                getSharedPreferences("cs", MODE_PRIVATE).edit().putBoolean("direto", !direto).apply();
+                Toast.makeText(this, "Vale a partir do próximo vídeo.", Toast.LENGTH_SHORT).show();
+                sheet.dismiss();
+            });
         } else if (tab == EPS) {
             JSONArray eps = data.optJSONArray("eps");
             int ep = data.optInt("ep", -1);
@@ -626,6 +687,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         float novo = Math.max(0.5f, Math.min(2.5f, v));
         getSharedPreferences("cs", MODE_PRIVATE).edit().putFloat("subScale", novo).apply();
         set("sub-scale", String.valueOf(novo));
+        legenda.setTextSize(22 * novo);
         fill(SYNC);
     }
 
@@ -662,7 +724,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         etapa("abrindo " + s.optString("name"));
         cmd("loadfile", endereco, "replace");
         handler.postDelayed(watch, 2000);
-        handler.postDelayed(timeout, ehTorrent ? 45000 : 50000);
+        handler.postDelayed(timeout, ehTorrent ? 45000 : 30000);
     }
 
     // fim do episódio: conta 8 segundos e vai para o próximo
@@ -706,6 +768,8 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         handler.removeCallbacks(timeout);
         handler.removeCallbacks(watch);
         paradas.clear();
+        conferidas = 0;
+        if (legenda != null) legenda.setText("");
         if (sheet != null && sheet.isShowing()) sheet.dismiss();
         if (carregou && tempo > 0) position = jumped() ? good : tempo;   // salto: volta ao último ponto bom
         comecou = false; carregou = false; esperandoCache = false;

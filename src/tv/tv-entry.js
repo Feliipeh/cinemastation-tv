@@ -18,6 +18,8 @@ doc.classList.add('tvapp');
 const PHONE = navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < 500;
 if (PHONE) { doc.classList.add('phone'); document.querySelector('meta[name=viewport]')?.setAttribute('content', 'width=device-width, initial-scale=1'); }
 if (LS.getItem('cs:lite') !== '0') doc.classList.add('lite');   // modo leve ligado por padrão: TVs simples agradecem
+// na TV começa em Full HD (uma vez só; depois vale a escolha da pessoa)
+if (!PHONE && !LS.getItem('cs:tvhd')) { LS.setItem('cs:qual', 'hd'); LS.setItem('cs:tvhd', '1'); }
 
 // ---------------- configuração (a chave do TMDB pode vir embutida no build) ----------------
 let CFG = null;
@@ -250,7 +252,7 @@ const rank = l => (/2160|\b4k\b|\buhd\b/i.test(l) ? 0 : /1080/.test(l) ? 1 : /72
 const pesada = (l, serie) => {
   const m = String(l).match(/(\d+(?:[.,]\d+)?)\s?([GM])B/i); if (!m) return 0;
   const gb = parseFloat(m[1].replace(',', '.')) / (m[2].toUpperCase() === 'M' ? 1024 : 1);
-  const teto = /2160|\b4k\b|\buhd\b/i.test(l) ? (serie ? 9 : 25) : (serie ? 4 : 10);
+  const teto = /2160|\b4k\b|\buhd\b/i.test(l) ? (serie ? 9 : PHONE ? 25 : 16) : (serie ? 4 : PHONE ? 10 : 6);
   return gb > teto ? 1 : 0;
 };
 // 2 = dublado em português, 1 = dual/multi áudio (pode ter português), 0 = sem indicação
@@ -316,6 +318,7 @@ async function tocar(it, s, e, tela) {
     url: x.url || '', m: marca(x), headers: x.behaviorHints?.proxyHeaders?.request || {},
     name: [dubName(dubRank(label(x))), (label(x).match(/2160p?|1080p?|720p?|480p?|4k/i) || ['Outra'])[0], (label(x).match(/\d+([.,]\d+)?\s?[GM]B/i) || [])[0], x.url ? '' : 'Torrent', x.addon].filter(Boolean).join(' · ') }));
   if (!sources.length) return say('Nenhuma fonte para este título.');
+  ultimas = { titulo: it.title + (it.type === 'tv' ? ` T${s} E${e}` : ''), seg: ficha.min ? ficha.min / (it.type === 'movie' ? 0.9 : 0.6) : 0, sources };   // para o "Testar fontes"
   const pr = ST.progress[it.key];
   const start = pr && pr.d && pr.t / pr.d < 0.95 && (it.type !== 'tv' || (pr.s === s && pr.e === e)) ? pr.t : 0;
   const lista = it.type === 'tv' ? await listaEps(it, s) : null, atual = lista ? lista.all.findIndex(x => x[0] === s && x[1] === e) : -1;
@@ -403,6 +406,26 @@ function diagRows() {
     ...codecs.map(([n, t]) => ['Vídeo/áudio ' + n, canPlay(t)]), ['Modo leve', doc.classList.contains('lite') ? 'ligado' : 'desligado'],
   ];
 }
+let ultimas = null;
+async function testarFontes(res) {
+  res.style.whiteSpace = 'pre-line';
+  if (!ultimas) return res.textContent = 'Primeiro tente assistir ao filme que dá problema. Depois volte aqui.';
+  const linhas = [ultimas.titulo], mostra = () => { res.textContent = linhas.join('\n'); };
+  try { linhas.push((await CsPlayer.aparelho()).texto); } catch { return res.textContent = 'Instale a atualização do app (APK) para usar este teste.'; }
+  for (const [i, f] of ultimas.sources.entries()) {
+    if (!res.isConnected) return;   // fechou a janela
+    const nome = `${i + 1}. ${f.name}`;
+    if (!f.url) { linhas.push(`${nome}: torrent, não testado`); mostra(); continue; }
+    linhas.push(`${nome}: testando…`); mostra();
+    const r = await CsPlayer.testar({ url: f.url, headers: f.headers }).catch(() => ({ erro: 'não consegui testar' }));
+    const falha = r.erro || (r.status >= 400 ? 'erro HTTP ' + r.status : r.mbps === undefined ? 'sem resposta' : '');
+    // velocidade que o arquivo pede, pelo tamanho no nome e a duração do filme
+    const gb = f.name.match(/(\d+(?:[.,]\d+)?)\s?GB/i), pede = gb && ultimas.seg ? parseFloat(gb[1].replace(',', '.')) * 8589.9 / ultimas.seg : 0;
+    linhas[linhas.length - 1] = `${nome}: ` + (falha ? `FALHOU (${falha})` : `respondeu em ${(r.ms / 1000).toFixed(1)} s · ${r.mbps.toFixed(1)} Mbps` + (pede ? ` (o arquivo pede uns ${pede.toFixed(0)})` : ''));
+    mostra();
+  }
+  linhas.push('Teste terminado. Tire uma foto desta tela.'); mostra();
+}
 function diagModal() {
   const m = $('#modal'); m.classList.remove('hidden'); m.innerHTML = ''; m.onclick = e => { if (e.target === m) closeModal(); };
   const box = el('div', { class: 'cedit diag' }), out = el('div', { class: 'drows' }), res = el('div', { class: 'dres' });
@@ -410,7 +433,8 @@ function diagModal() {
   paint();
   box.append(el('h2', {}, 'ℹ️ Diagnóstico da TV'), el('div', { style: 'color:var(--mut);font-size:13px;margin:4px 0 10px' }, 'Me envie uma foto desta tela ou os valores acima.'), out, res,
     el('div', { class: 'crow', style: 'flex-wrap:wrap' },
-      el('button', { class: 'btn red', onclick: async () => { res.textContent = 'Medindo fluidez…'; const r = await fpsTest(); res.textContent = `Fluidez: ${r.fps} quadros/s · pior quadro ${r.worst} ms`; } }, '▶ Teste de fluidez'),
+      el('button', { class: 'btn red', onclick: () => testarFontes(res) }, 'Testar fontes'),
+      el('button', { onclick: async () => { res.textContent = 'Medindo fluidez…'; const r = await fpsTest(); res.textContent = `Fluidez: ${r.fps} quadros/s · pior quadro ${r.worst} ms`; } }, '▶ Teste de fluidez'),
       el('button', { onclick: async () => { res.textContent = (await openUrl('stremio:///')) ? 'Pedi para abrir o Stremio.' : 'Não abriu: o Stremio não parece instalado ou não aceita este link.'; } }, 'Abrir o Stremio'),
       el('button', { onclick: async () => { res.textContent = (await openUrl(stremioLink('tt0111161', 'movie'))) ? 'Pedi para abrir um filme de teste no Stremio.' : 'Não abriu o filme: o Stremio não aceitou o link.'; } }, 'Testar filme no Stremio'),
       el('button', { onclick: () => { const on = !doc.classList.contains('lite'); doc.classList.toggle('lite', on); LS.setItem('cs:lite', on ? '1' : '0'); paint(); } }, 'Alternar modo leve')));

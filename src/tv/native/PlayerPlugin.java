@@ -7,7 +7,7 @@ import com.getcapacitor.annotation.*;
 
 @CapacitorPlugin(name = "CsPlayer")
 public class PlayerPlugin extends Plugin {
-    static final int SHELL = 29;   // aumente quando mudar código Java: o app baixa o APK novo sozinho
+    static final int SHELL = 30;   // aumente quando mudar código Java: o app baixa o APK novo sozinho
 
     @PluginMethod
     public void shell(PluginCall call) { JSObject o = new JSObject(); o.put("v", SHELL); call.resolve(o); }
@@ -57,6 +57,69 @@ public class PlayerPlugin extends Plugin {
             }
             return "\n" + android.text.TextUtils.join("\n", achados);
         } catch (Exception e) { return ""; }
+    }
+
+    // ---------- "Testar fontes": mede cada link direto sem abrir o player ----------
+    @PluginMethod
+    public void testar(PluginCall call) {
+        String url = call.getString("url", "");
+        JSObject h = call.getObject("headers", new JSObject());
+        new Thread(() -> {
+            JSObject o = new JSObject();
+            long ini = System.currentTimeMillis();
+            try { mede(url, h, 0, ini, o); }
+            catch (Exception e) { o.put("erro", e.getClass().getSimpleName()); }   // sem a mensagem: ela pode trazer o link
+            call.resolve(o);
+        }).start();
+    }
+
+    // segue redirecionamentos e listas m3u8 até chegar no vídeo, e baixa no máximo 8 s ou 20 MB
+    private void mede(String url, JSObject headers, int nivel, long ini, JSObject o) throws Exception {
+        if (nivel > 6) { o.put("erro", "redirecionamentos demais"); return; }
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(10000); c.setReadTimeout(10000); c.setInstanceFollowRedirects(false);
+        c.setRequestProperty("User-Agent", "libmpv");
+        for (java.util.Iterator<String> k = headers.keys(); k.hasNext(); ) { String n = k.next(); c.setRequestProperty(n, headers.optString(n)); }
+        try {
+            int st = c.getResponseCode();
+            String para = c.getHeaderField("Location");
+            if (st >= 300 && st < 400 && para != null) { mede(new java.net.URL(new java.net.URL(url), para).toString(), headers, nivel + 1, ini, o); return; }
+            o.put("status", st);
+            if (st >= 400) return;
+            String tipo = String.valueOf(c.getContentType()).toLowerCase();
+            if (tipo.startsWith("text/html")) { o.put("erro", "veio uma página, não um vídeo"); return; }
+            try (java.io.InputStream in = c.getInputStream()) {
+                byte[] b = new byte[65536];
+                int n = in.read(b);
+                if (n <= 0) { o.put("erro", "resposta vazia"); return; }
+                o.put("ms", System.currentTimeMillis() - ini);
+                if (new String(b, 0, Math.min(n, 7), "ISO-8859-1").equals("#EXTM3U")) {
+                    java.io.ByteArrayOutputStream lista = new java.io.ByteArrayOutputStream();
+                    do { lista.write(b, 0, n); } while (lista.size() < 2000000 && (n = in.read(b)) > 0);
+                    for (String linha : lista.toString("UTF-8").split("\n")) {
+                        linha = linha.trim();
+                        if (!linha.isEmpty() && !linha.startsWith("#")) { mede(new java.net.URL(new java.net.URL(url), linha).toString(), headers, nivel + 1, ini, o); return; }
+                    }
+                    o.put("erro", "lista de vídeo vazia");
+                    return;
+                }
+                long total = 0, t0 = System.currentTimeMillis(), t = t0;
+                while (total < 20L * 1048576 && t - t0 < 8000 && (n = in.read(b)) > 0) { total += n; t = System.currentTimeMillis(); }
+                o.put("mbps", total * 8 / 1000.0 / Math.max(1, t - t0));
+            }
+        } finally { c.disconnect(); }
+    }
+
+    @PluginMethod
+    public void aparelho(PluginCall call) {
+        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager) getContext().getSystemService(android.content.Context.ACTIVITY_SERVICE)).getMemoryInfo(m);
+        java.io.File cache = getContext().getExternalCacheDir() != null ? getContext().getExternalCacheDir() : getContext().getCacheDir();
+        JSObject o = new JSObject();
+        o.put("texto", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " · Android " + android.os.Build.VERSION.RELEASE
+            + " · " + android.os.Build.SUPPORTED_ABIS[0] + " · memória livre " + m.availMem / 1048576 + " de " + m.totalMem / 1048576 + " MB"
+            + " · espaço livre " + cache.getUsableSpace() / 1048576 + " MB");
+        call.resolve(o);
     }
 
     @PluginMethod
