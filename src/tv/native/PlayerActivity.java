@@ -81,7 +81,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (!bad && p > 0) good = p;
         return bad;
     }
-    // travou várias vezes (6 marcas de 2 s em 90 s, sem pausa nem pulo): troca de fonte sozinho
+    // travou várias vezes (10 marcas de 2 s em 90 s, sem pausa nem pulo): troca de fonte sozinho
     private boolean tocou = false, manual = false;
     private int trocas = 0;
     private long ignoraAte = 0;
@@ -91,7 +91,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (manual || trocas >= 3 || !tocou || sources.length() < 2 || agora < ignoraAte || !player.getPlayWhenReady() || player.getPlaybackState() != Player.STATE_BUFFERING) return false;
         paradas.add(agora);
         while (agora - paradas.peek() > 90000) paradas.remove();
-        return paradas.size() >= 6;
+        return paradas.size() >= 10;   // cerca de 20 s parado em 90 s
     }
     private final Runnable watch = new Runnable() {
         @Override public void run() {
@@ -502,7 +502,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (s == null) { fail(); return; }
         if (!preparaTorrent(s)) { view.post(() -> next()); return; }
         boolean ehTorrent = s.has("hash");
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true);
+        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(30000);
         if (ehTorrent) http.setReadTimeoutMs(90000);   // o pedaço pode demorar a chegar
         JSONObject h = s.optJSONObject("headers");
         if (h != null) {
@@ -510,7 +510,16 @@ public class PlayerActivity extends AppCompatActivity {
             for (Iterator<String> k = h.keys(); k.hasNext(); ) { String n = k.next(); m.put(n, h.optString(n)); }
             http.setDefaultRequestProperties(m);
         }
-        player = new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http))).build();
+        // guarda bem mais vídeo adiantado (até 2 min), dentro do que a memória do aparelho aguenta
+        int reserva = (int) Math.min(220L * 1048576, Runtime.getRuntime().maxMemory() * 4 / 10);
+        androidx.media3.exoplayer.DefaultLoadControl carga = new androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(60000, 120000, 3000, 10000)
+            .setTargetBufferBytes(reserva)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build();
+        // se o decodificador principal do aparelho falhar, tenta o próximo em vez de desistir
+        androidx.media3.exoplayer.DefaultRenderersFactory render = new androidx.media3.exoplayer.DefaultRenderersFactory(this).setEnableDecoderFallback(true);
+        player = new ExoPlayer.Builder(this, render).setLoadControl(carga).setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http))).build();
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setPreferredAudioLanguage("pt").setPreferredTextLanguage(textLang).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subsOff).build());
         applySubSize();
         List<MediaItem.SubtitleConfiguration> subs = new ArrayList<>();
@@ -551,7 +560,7 @@ public class PlayerActivity extends AppCompatActivity {
         player.play();
         lastPos = -1; run = 0; good = position;
         handler.postDelayed(watch, 2000);
-        handler.postDelayed(timeout, ehTorrent ? 45000 : 20000);
+        handler.postDelayed(timeout, ehTorrent ? 45000 : 30000);
         handler.removeCallbacks(baixando);
         if (ehTorrent) handler.post(baixando);
     }

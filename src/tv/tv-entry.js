@@ -246,6 +246,13 @@ const ask = async (bases, kind, type, id, qual) => (await esperaCurta(bases.map(
 const pessoas = l => +((l.match(/👤\s*(\d+)/) || [])[1] ?? 1);   // quantos estão compartilhando o torrent
 const nivel = l => (/2160|\b4k\b|\buhd\b|1080/i.test(l) ? 0 : /720|480|360/.test(l) ? 2 : 1);   // 1080p ou mais vem sempre antes
 const rank = l => (/2160|\b4k\b|\buhd\b/i.test(l) ? 0 : /1080/.test(l) ? 1 : /720/.test(l) ? 2 : 3);   // 4K primeiro
+// arquivo pesado demais para TV/celular no Wi-Fi: vai para depois dos mais leves da mesma categoria
+const pesada = (l, serie) => {
+  const m = String(l).match(/(\d+(?:[.,]\d+)?)\s?([GM])B/i); if (!m) return 0;
+  const gb = parseFloat(m[1].replace(',', '.')) / (m[2].toUpperCase() === 'M' ? 1024 : 1);
+  const teto = /2160|\b4k\b|\buhd\b/i.test(l) ? (serie ? 9 : 25) : (serie ? 4 : 10);
+  return gb > teto ? 1 : 0;
+};
 // 2 = dublado em português, 1 = dual/multi áudio (pode ter português), 0 = sem indicação
 const dubRank = l => {
   const s = String(l);
@@ -301,7 +308,7 @@ async function tocar(it, s, e, tela) {
   const filme = x => (it.type === 'movie' ? vez(x) : 0);   // filme: a fonte que já funcionou vem primeiro de tudo
   const sources = base.filter(x => filme(x) >= 2 || rank(label(x)) !== 2 || dub(x) > teto[!!x.url])   // 720p só se for a única dublada
     // link direto SEMPRE primeiro; torrent é só reserva, mesmo que seja dublado ou já tenha funcionado
-    .sort((a, b) => !!b.url - !!a.url || filme(b) - filme(a) || nivel(label(a)) - nivel(label(b)) || vez(b) - vez(a) || grupo(a) - grupo(b) || dub(b) - dub(a) || (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || rank(label(a)) - rank(label(b)) || !!b.url - !!a.url || pessoas(label(b)) - pessoas(label(a)))
+    .sort((a, b) => !!b.url - !!a.url || filme(b) - filme(a) || nivel(label(a)) - nivel(label(b)) || vez(b) - vez(a) || grupo(a) - grupo(b) || dub(b) - dub(a) || pesada(label(a), it.type === 'tv') - pesada(label(b), it.type === 'tv') || (q === '4k' ? e4k(label(b)) - e4k(label(a)) : 0) || rank(label(a)) - rank(label(b)) || !!b.url - !!a.url || pessoas(label(b)) - pessoas(label(a)))
     .filter((x, i, l) => filme(x) >= 2 || l.slice(0, i).filter(y => y.addon === x.addon && !!y.url === !!x.url && rank(label(y)) === rank(label(x)) && dub(y) === dub(x)).length < 3)
     .filter(x => x.url || ++torrents <= 4)   // poucos torrents, para não ficar minutos tentando
     .map(x => ({
