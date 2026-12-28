@@ -238,7 +238,7 @@ const esperaCurta = (pedidos, serve) => new Promise(res => {
 });
 const ask = async (bases, kind, type, id, qual) => (await esperaCurta(bases.map(async u => {
   try {
-    const c = new AbortController(); setTimeout(() => c.abort(), 8000);
+    const c = new AbortController(); setTimeout(() => c.abort(), 15000);
     const r = await (await fetch(`${u.replace(/\/manifest\.json$/i, '')}/${kind}/${type}/${encodeURIComponent(id)}.json`, { signal: c.signal })).json();
     return (r[kind === 'stream' ? 'streams' : 'subtitles'] || []).map(x => ({ ...x, addon: new URL(u).hostname.split('.')[0] }));
   } catch { return []; }
@@ -425,7 +425,7 @@ function diagModal() {
 // rola na mão cada área rolável em volta do item (o scrollIntoView falhava na TV)
 addEventListener('DOMContentLoaded', () => {
   const raiz = window.tvRoot;   // com a capa aberta, o controle fica só nela
-  window.tvRoot = () => (!document.querySelector('.ask') && document.querySelector('#cover')) || raiz();
+  window.tvRoot = () => document.querySelector('#crash') || (!document.querySelector('.ask') && document.querySelector('#cover')) || raiz();
   window.tvFocus = e => {
     e.setAttribute('tabindex', '-1'); e.focus({ preventScroll: true });
     for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
@@ -496,4 +496,13 @@ addEventListener('DOMContentLoaded', () => {
       if (c.length) tvFocus(c.reduce((a, b) => d(b) < d(a) ? b : a));
     }, 200);
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+});
+
+// se o app fechou durante um vídeo, mostra o motivo para mandar ao Claude
+addEventListener('DOMContentLoaded', async () => {
+  const r = await CsPlayer.crash().catch(() => null); if (!r?.texto) return;
+  const box = el('div', { id: 'crash', style: 'position:fixed;inset:0;z-index:99999;background:#08070df5;color:#fff;padding:40px;overflow:auto' },
+    el('h2', {}, 'O app fechou durante o vídeo'), el('p', {}, 'Tire uma foto desta tela.'), el('pre', { style: 'white-space:pre-wrap;font-size:16px' }, r.texto));
+  const ok = el('button', { class: 'btn red', onclick: () => box.remove() }, 'Fechar');
+  box.insertBefore(ok, box.children[2]); document.body.append(box); ok.focus();
 });

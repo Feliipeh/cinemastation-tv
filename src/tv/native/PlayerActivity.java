@@ -500,6 +500,7 @@ public class PlayerActivity extends AppCompatActivity {
         duration = 0;   // a duração de uma fonte anterior não pode marcar a próxima como "funcionou"
         JSONObject s = sources.optJSONObject(index);
         if (s == null) { fail(); return; }
+        getSharedPreferences("cs", MODE_PRIVATE).edit().putString("tocando", data.optString("title") + " | " + s.optString("name")).commit();
         if (!preparaTorrent(s)) { view.post(() -> next()); return; }
         boolean ehTorrent = s.has("hash");
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(30000);
@@ -560,7 +561,7 @@ public class PlayerActivity extends AppCompatActivity {
         player.play();
         lastPos = -1; run = 0; good = position;
         handler.postDelayed(watch, 2000);
-        handler.postDelayed(timeout, ehTorrent ? 45000 : 30000);
+        handler.postDelayed(timeout, ehTorrent ? 45000 : 50000);
         handler.removeCallbacks(baixando);
         if (ehTorrent) handler.post(baixando);
     }
@@ -595,6 +596,7 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void fail() {
+        getSharedPreferences("cs", MODE_PRIVATE).edit().remove("tocando").apply();
         setResult(RESULT_OK, new Intent().putExtra("failed", true).putExtra("why", sources.length() + " fonte(s), última: " + motivo));
         release();
         super.finish();
@@ -615,6 +617,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     @Override
     public void finish() {
+        getSharedPreferences("cs", MODE_PRIVATE).edit().remove("tocando").apply();
         release();
         setResult(RESULT_OK, new Intent().putExtra("t", position).putExtra("d", duration).putExtra("goto", goTo).putExtra("fonte", duration > 0 ? index : -1));
         super.finish();

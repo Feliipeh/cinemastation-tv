@@ -7,10 +7,39 @@ import com.getcapacitor.annotation.*;
 
 @CapacitorPlugin(name = "CsPlayer")
 public class PlayerPlugin extends Plugin {
-    static final int SHELL = 25;   // aumente quando mudar código Java: o app baixa o APK novo sozinho
+    static final int SHELL = 26;   // aumente quando mudar código Java: o app baixa o APK novo sozinho
 
     @PluginMethod
     public void shell(PluginCall call) { JSObject o = new JSObject(); o.put("v", SHELL); call.resolve(o); }
+
+    private android.content.SharedPreferences prefs() { return getContext().getSharedPreferences("cs", android.content.Context.MODE_PRIVATE); }
+
+    // guarda o erro antes de o app fechar (falhas em Java)
+    @Override
+    public void load() {
+        final Thread.UncaughtExceptionHandler antes = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            String s = android.util.Log.getStackTraceString(e);
+            if (s.isEmpty()) s = String.valueOf(e);
+            prefs().edit().putString("erro", s.substring(0, Math.min(1200, s.length()))).commit();
+            if (antes != null) antes.uncaughtException(t, e);
+        });
+    }
+
+    // o que aconteceu se o app fechou com o player aberto
+    @PluginMethod
+    public void crash(PluginCall call) {
+        String tocando = prefs().getString("tocando", ""), erro = prefs().getString("erro", ""), motivo = "";
+        if (android.os.Build.VERSION.SDK_INT >= 30 && (!tocando.isEmpty() || !erro.isEmpty())) {
+            android.app.ActivityManager am = (android.app.ActivityManager) getContext().getSystemService(android.content.Context.ACTIVITY_SERVICE);
+            java.util.List<android.app.ApplicationExitInfo> l = am.getHistoricalProcessExitReasons(null, 0, 1);
+            if (!l.isEmpty()) motivo = "código " + l.get(0).getReason() + ", status " + l.get(0).getStatus() + ", " + l.get(0).getDescription() + ", memória " + l.get(0).getPss() / 1024 + " MB";
+        }
+        prefs().edit().remove("tocando").remove("erro").apply();
+        JSObject o = new JSObject();
+        o.put("texto", tocando.isEmpty() && erro.isEmpty() ? "" : "Tocando: " + tocando + "\nAndroid " + android.os.Build.VERSION.RELEASE + " (" + android.os.Build.MODEL + ")\nMotivo: " + motivo + "\n" + erro);
+        call.resolve(o);
+    }
 
     @PluginMethod
     public void install(PluginCall call) {
