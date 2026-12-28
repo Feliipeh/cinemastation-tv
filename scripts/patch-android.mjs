@@ -53,17 +53,22 @@ let g = fs.readFileSync(gradle, 'utf8');
 if (!/versionCode \d+/.test(g)) throw new Error('versionCode não encontrado no build.gradle');
 fs.writeFileSync(gradle, g.replace(/versionCode \d+/, 'versionCode ' + (process.env.GITHUB_RUN_NUMBER || 1)));
 
-// player próprio (Media3/ExoPlayer)
+// player próprio (mpv, o mesmo do PC)
 for (const f of ['PlayerPlugin.java', 'PlayerActivity.java', 'TorrentServer.java']) fs.copyFileSync(path.join(root, 'src/tv/native', f), path.join(path.dirname(act), f));
+// o mpv exige Android 8 ou mais novo
+const vars = path.join(root, 'android/variables.gradle');
+const v = fs.readFileSync(vars, 'utf8');
+if (!/minSdkVersion\s*=\s*\d+/.test(v)) throw new Error('minSdkVersion não encontrado no variables.gradle');
+fs.writeFileSync(vars, v.replace(/minSdkVersion\s*=\s*\d+/, 'minSdkVersion = 26'));
 fs.appendFileSync(gradle, `
 dependencies {
-    implementation 'androidx.media3:media3-exoplayer:1.4.1'
-    implementation 'androidx.media3:media3-exoplayer-hls:1.4.1'
-    implementation 'androidx.media3:media3-ui:1.4.1'
+    implementation 'dev.jdtech.mpv:libmpv:1.0.0'
     implementation 'org.libtorrent4j:libtorrent4j:2.1.0-39'
     implementation 'org.libtorrent4j:libtorrent4j-android-arm:2.1.0-39'
     implementation 'org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39'
 }
+// só os processadores de TV e celular, para o APK não ficar gigante
+android.defaultConfig.ndk.abiFilters 'armeabi-v7a', 'arm64-v8a'
 `);
 let m2 = fs.readFileSync(man, 'utf8');
 m2 = m2.replace('</application>', '    <activity android:name=".PlayerActivity" android:theme="@style/Theme.AppCompat.NoActionBar" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden" />\n    </application>');

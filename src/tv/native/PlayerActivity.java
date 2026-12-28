@@ -2,49 +2,44 @@ package com.cinemastation.tv;
 
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.view.*;
 import android.widget.*;
-import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.media3.common.*;
-import androidx.media3.datasource.*;
-import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
-import androidx.media3.ui.PlayerView;
+import dev.jdtech.mpv.MPVLib;
 import org.json.*;
+import java.io.*;
 import java.util.*;
 
-public class PlayerActivity extends AppCompatActivity {
-    private ExoPlayer player;
-    private PlayerView view;
+// toca com o mpv, o mesmo motor do PC (versão 0.42)
+public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObserver, SurfaceHolder.Callback {
+    private MPVLib mpv;
+    private SurfaceView video;
     private int goTo = -1;
     private JSONObject data;
     private JSONArray sources;
     private int index = 0, tried = 0;
-    private long position = 0, duration = 0;
+    private double position = 0, duration = 0, tempo = 0;   // segundos
+    private boolean pausado = false, esperandoCache = false;
     private final Handler handler = new Handler();
-    private Button shape;
     private int mode = 0;
-    private VideoSize size = VideoSize.UNKNOWN;
 
-    // proporção calculada pelo tamanho real do vídeo; os outros modos forçam um formato
+    private void cmd(String... c) { if (mpv != null) mpv.command(c); }
+    private void set(String nome, String valor) { if (mpv != null) mpv.setPropertyString(nome, valor); }
+    private String get(String nome) { return mpv == null ? null : mpv.getPropertyString(nome); }
+
+    // os outros modos forçam um formato
     private void applyShape() {
-        androidx.media3.ui.AspectRatioFrameLayout frame = view.findViewById(androidx.media3.ui.R.id.exo_content_frame);
-        float real = size.height > 0 ? size.width * size.pixelWidthHeightRatio / size.height : 0;
-        view.setResizeMode(mode == 3 ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
-        float ratio = mode == 1 ? 16f / 9 : mode == 2 ? 2.39f : real;
-        if (frame != null && ratio > 0) frame.setAspectRatio(ratio);
-        shape.setText("Imagem");
+        set("video-aspect-override", mode == 1 ? "16:9" : mode == 2 ? "2.39" : "no");
+        set("panscan", mode == 3 ? "1.0" : "0.0");
     }
     private String motivo = "";
     private TorrentServer torrent;
     // enquanto o torrent não começa, mostra o andamento na tela
     private final Runnable baixando = new Runnable() {
         @Override public void run() {
-            if (torrent == null || player == null || player.getPlaybackState() == Player.STATE_READY) return;
+            if (torrent == null || carregou) return;
             Toast.makeText(PlayerActivity.this, torrent.andamento(), Toast.LENGTH_SHORT).show();
             handler.postDelayed(this, 5000);
         }
@@ -71,40 +66,109 @@ public class PlayerActivity extends AppCompatActivity {
     }
     private final Runnable timeout = () -> { motivo = "demorou demais para abrir"; next(); };
 
+    // comecou: o mpv já está no arquivo atual; carregou: o arquivo abriu
+    private boolean comecou = false, carregou = false;
     // fonte quebrada pula direto para o final: só vale como "cheguei ao fim" se o vídeo vinha tocando
-    private long lastPos = -1, run = 0, good = 0;
+    private double lastPos = -1, run = 0, good = 0;
     private boolean jumped() {
-        long d = player.getDuration(), p = player.getCurrentPosition(), step = p - lastPos;
-        run = lastPos < 0 || step < -1000 || step > 8000 ? 0 : run + Math.max(0, step);
+        double d = duration, p = tempo, step = p - lastPos;
+        run = lastPos < 0 || step < -1 || step > 8 ? 0 : run + Math.max(0, step);
         lastPos = p;
-        boolean bad = d > 0 && p >= d * 0.9 && run < Math.min(60000, (long) (d * 0.3));
+        boolean bad = d > 0 && p >= d * 0.9 && run < Math.min(60, d * 0.3);
         if (!bad && p > 0) good = p;
         return bad;
     }
     // travou várias vezes (10 marcas de 2 s em 90 s, sem pausa nem pulo): troca de fonte sozinho
-    private boolean tocou = false, manual = false;
+    private boolean manual = false;
     private int trocas = 0;
     private long ignoraAte = 0;
     private final ArrayDeque<Long> paradas = new ArrayDeque<>();
     private boolean travando() {
         long agora = android.os.SystemClock.elapsedRealtime();
-        if (manual || trocas >= 3 || !tocou || sources.length() < 2 || agora < ignoraAte || !player.getPlayWhenReady() || player.getPlaybackState() != Player.STATE_BUFFERING) return false;
+        if (manual || trocas >= 3 || !carregou || sources.length() < 2 || agora < ignoraAte || pausado || !esperandoCache) return false;
         paradas.add(agora);
         while (agora - paradas.peek() > 90000) paradas.remove();
-        return paradas.size() >= 10;   // cerca de 20 s parado em 90 s
+        return paradas.size() >= 10;
     }
     private final Runnable watch = new Runnable() {
         @Override public void run() {
-            if (player != null && player.getPlaybackState() == Player.STATE_READY) jumped();
-            if (player != null && travando()) {
+            if (carregou && !esperandoCache && !pausado) jumped();
+            if (travando()) {
                 trocas++;
                 Toast.makeText(PlayerActivity.this, "Essa fonte está travando. Trocando…", Toast.LENGTH_SHORT).show();
-                next();   // o open() já liga o vigia de novo
+                next();
                 return;
             }
             handler.postDelayed(this, 2000);
         }
     };
+
+    private FrameLayout over;
+    private SeekBar bar;
+    private TextView left, playPause;
+    private boolean arrastando = false;
+    private final Runnable esconde = () -> { if (!pausado && (this.sheet == null || !this.sheet.isShowing())) over.setVisibility(View.GONE); };
+
+    private void mostra() {
+        over.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(esconde);
+        handler.postDelayed(esconde, 5000);
+    }
+    private void alterna() { set("pause", pausado ? "no" : "yes"); }
+    private void pula(int seg) { cmd("seek", String.valueOf(seg), "relative"); }
+    private String relogio(double seg) {
+        long s = (long) Math.max(0, seg);
+        return s >= 3600 ? String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String.format(Locale.US, "%d:%02d", s / 60, s % 60);
+    }
+
+    // certificados do próprio Android, para o mpv conferir os links https
+    private File certificados() throws IOException {
+        File f = new File(getFilesDir(), "cacert.pem");
+        try (OutputStream out = new FileOutputStream(f)) {
+            File[] l = new File("/system/etc/security/cacerts").listFiles();
+            if (l != null) for (File c : l) { copia(new FileInputStream(c), out); out.write('\n'); }
+        }
+        return f;
+    }
+    private static void copia(InputStream entrada, OutputStream out) throws IOException {
+        try (InputStream in = entrada) {
+            byte[] b = new byte[16384];
+            for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+        }
+    }
+    // diz ao mpv onde estão as letras do aparelho, para desenhar a legenda
+    private File pastaMpv() throws IOException {
+        File dir = new File(getFilesDir(), "mpv"), cache = new File(getCacheDir(), "fontconfig");
+        dir.mkdirs(); cache.mkdirs();
+        try (Writer w = new OutputStreamWriter(new FileOutputStream(new File(dir, "fonts.conf")), "UTF-8")) {
+            w.write("<fontconfig><dir>/system/fonts/</dir><dir>/product/fonts/</dir><cachedir>" + cache.getPath() + "</cachedir>"
+                + "<alias><family>sans-serif</family><prefer><family>Roboto</family><family>Noto Sans</family></prefer></alias></fontconfig>");
+        }
+        return dir;
+    }
+
+    private boolean criaMpv() {
+        try {
+            mpv = MPVLib.create(this);
+            if (mpv == null) { motivo = "o mpv não iniciou"; return false; }
+            String[][] op = {
+                { "config", "yes" }, { "config-dir", pastaMpv().getAbsolutePath() }, { "profile", "fast" }, { "vo", "gpu" }, { "gpu-context", "android" }, { "opengl-es", "yes" },
+                { "hwdec", "mediacodec,mediacodec-copy" }, { "ao", "audiotrack,opensles" },
+                { "alang", "pt,por,pob,pt-BR,en" }, { "slang", "pt,por,pob" },
+                { "keep-open", "yes" }, { "network-timeout", "20" }, { "cache", "yes" }, { "cache-pause-wait", "6" },
+                { "demuxer-max-bytes", "64MiB" }, { "demuxer-max-back-bytes", "32MiB" },
+                { "tls-verify", "yes" }, { "tls-ca-file", certificados().getAbsolutePath() },
+                { "ytdl", "no" },
+                { "sub-scale", String.valueOf(subScale()) }, { "force-window", "no" }, { "idle", "yes" }
+            };
+            for (String[] x : op) mpv.setOptionString(x[0], x[1]);
+            mpv.init();
+            mpv.addObserver(this);
+            for (String n : new String[] { "time-pos", "duration" }) mpv.observeProperty(n, MPVLib.MpvFormat.MPV_FORMAT_DOUBLE);
+            for (String n : new String[] { "pause", "paused-for-cache", "eof-reached" }) mpv.observeProperty(n, MPVLib.MpvFormat.MPV_FORMAT_FLAG);
+            return true;
+        } catch (Throwable e) { motivo = "o mpv não funciona neste aparelho: " + e.getClass().getSimpleName(); return false; }
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -114,29 +178,25 @@ public class PlayerActivity extends AppCompatActivity {
         try {
             data = new JSONObject(getIntent().getStringExtra("data"));
             sources = data.getJSONArray("sources");
-            position = (long) (data.optDouble("start", 0) * 1000);
+            position = data.optDouble("start", 0);
         } catch (Exception e) { finish(); return; }
+        if (!criaMpv()) { fail(); return; }
         FrameLayout root = new FrameLayout(this);
-        view = new PlayerView(this);
-        view.setShowSubtitleButton(false);
-        View gear = view.findViewById(androidx.media3.ui.R.id.exo_settings);
-        // some com a engrenagem padrão (o painel substitui); tamanho zero porque o player religa a visibilidade sozinho
-        if (gear != null) { gear.getLayoutParams().width = 0; gear.getLayoutParams().height = 0; gear.setPadding(0, 0, 0, 0); gear.setFocusable(false); }
-        view.setShowNextButton(false);
-        view.setShowPreviousButton(false);
-        view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);
-        view.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
-        shape = new Button(this);
-        applyShape();
-        android.widget.LinearLayout top = new android.widget.LinearLayout(this);
+        root.setBackgroundColor(0xFF000000);
+        video = new SurfaceView(this);
+        video.getHolder().addCallback(this);
+        root.addView(video, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout top = new LinearLayout(this);
         top.setPadding(dp(24), dp(16), dp(24), 0);
-        final org.json.JSONArray eps = data.optJSONArray("eps");
+        final JSONArray eps = data.optJSONArray("eps");
         final int ep = data.optInt("ep", -1);
         top.addView(pill("\u2039", v -> finish()));
         top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         top.addView(pill("Imagem", v -> panel(IMG)));
         LinearLayout bottom = new LinearLayout(this);
         bottom.setGravity(Gravity.CENTER);
+        playPause = pill("Pausar", v -> alterna());
+        bottom.addView(playPause);
         bottom.addView(pill("Áudio e legendas", v -> audioSubs()));
         if (eps != null && eps.length() > 0) bottom.addView(pill("Episódios", v -> panel(EPS)));
         bottom.addView(pill("Qualidade", v -> panel(QUAL)));
@@ -148,54 +208,138 @@ public class PlayerActivity extends AppCompatActivity {
         name.setLetterSpacing(0.1f);
         info.addView(name);
         if (eps != null && ep >= 0) info.addView(label(eps.optString(ep), 13, 0xFFBBBBBB));
-        androidx.media3.ui.DefaultTimeBar bar = view.findViewById(androidx.media3.ui.R.id.exo_progress);
-        if (bar != null) { bar.setPlayedColor(0xFFFFFFFF); bar.setScrubberColor(0xFFFFFFFF); }
-        View foot = view.findViewById(androidx.media3.ui.R.id.exo_bottom_bar);
-        if (foot != null) foot.setAlpha(0f);
-        TextView left = label("", 13, 0xFFFFFFFF);
-        handler.post(new Runnable() { @Override public void run() {
-            if (isDestroyed()) return;
-            if (player != null && player.getDuration() > 0) {
-                long s = Math.max(0, player.getDuration() - player.getCurrentPosition()) / 1000;
-                left.setText(s >= 3600 ? String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String.format(Locale.US, "%d:%02d", s / 60, s % 60));
+        bar = new SeekBar(this);
+        bar.getProgressDrawable().setTint(0xFFFFFFFF);
+        bar.getThumb().setTint(0xFFFFFFFF);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar x, int v, boolean doUsuario) {
+                if (doUsuario && !arrastando) cmd("seek", String.valueOf(v), "absolute");
+                if (doUsuario) mostra();
             }
-            handler.postDelayed(this, 500);
-        } });
-        FrameLayout over = new FrameLayout(this);
+            @Override public void onStartTrackingTouch(SeekBar x) { arrastando = true; }
+            @Override public void onStopTrackingTouch(SeekBar x) { arrastando = false; cmd("seek", String.valueOf(x.getProgress()), "absolute"); }
+        });
+        left = label("", 13, 0xFFFFFFFF);
+        over = new FrameLayout(this);
+        over.setBackgroundColor(0x55000000);
         FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
-        ip.setMargins(dp(24), 0, dp(120), dp(84));
+        ip.setMargins(dp(24), 0, dp(120), dp(92));
         over.addView(info, ip);
         FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
-        tp.setMargins(0, 0, dp(24), dp(84));
+        tp.setMargins(0, 0, dp(24), dp(92));
         over.addView(left, tp);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-1, dp(32), Gravity.BOTTOM);
+        sp.setMargins(dp(8), 0, dp(8), dp(54));
+        over.addView(bar, sp);
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-1, dp(44), Gravity.BOTTOM);
         bp.bottomMargin = dp(6);
         over.addView(bottom, bp);
         over.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
-        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> over.setVisibility(v));
-        root.addView(view);
+        over.setOnClickListener(v -> over.setVisibility(View.GONE));
+        video.setOnClickListener(v -> mostra());
         root.addView(over);
         setContentView(root);
-        open();
+        baixaLegendas();
+        mostra();
+        playPause.post(() -> playPause.requestFocus());
+    }
+
+    // o vídeo só começa quando a tela existe
+    private boolean abriu = false;
+    @Override public void surfaceCreated(SurfaceHolder h) {
+        if (mpv == null) return;
+        mpv.attachSurface(h.getSurface());
+        mpv.setOptionString("force-window", "yes");
+        set("vo", "gpu");
+        if (!abriu) { abriu = true; open(); }
+    }
+    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int alt) { set("android-surface-size", w + "x" + alt); }
+    @Override public void surfaceDestroyed(SurfaceHolder h) {
+        if (mpv == null) return;
+        set("vo", "null");
+        mpv.setOptionString("force-window", "no");
+        mpv.detachSurface();
+    }
+
+    // ---------- avisos do mpv (chegam fora da tela principal) ----------
+    @Override public void eventProperty(String n) { }
+    @Override public void eventProperty(String n, long v) { }
+    @Override public void eventProperty(String n, String v) { }
+    @Override public void eventProperty(String n, double v) {
+        handler.post(() -> {
+            if (mpv == null || !comecou) return;
+            if (n.equals("time-pos")) { tempo = v; if (!arrastando) bar.setProgress((int) v); left.setText(relogio(duration - v)); }
+            else if (n.equals("duration")) { duration = v; bar.setMax((int) v); bar.setKeyProgressIncrement(10); confere(); }
+        });
+    }
+    @Override public void eventProperty(String n, boolean v) {
+        handler.post(() -> {
+            if (mpv == null) return;
+            if (n.equals("pause")) { pausado = v; playPause.setText(v ? "Continuar" : "Pausar"); mostra(); }
+            else if (n.equals("paused-for-cache")) esperandoCache = v;
+            else if (n.equals("eof-reached") && v && carregou) {
+                if (jumped()) { Toast.makeText(this, "A fonte falhou.", Toast.LENGTH_SHORT).show(); motivo = "a fonte pulou para o final"; next(); }
+                else ended();
+            }
+        });
+    }
+    @Override public void event(int id) {
+        handler.post(() -> {
+            if (mpv == null) return;
+            if (id == MPVLib.MpvEvent.MPV_EVENT_START_FILE) comecou = true;
+            else if (id == MPVLib.MpvEvent.MPV_EVENT_SEEK) { paradas.clear(); ignoraAte = android.os.SystemClock.elapsedRealtime() + 10000; }
+            else if (id == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED && comecou) {
+                carregou = true; tried = 0;
+                handler.removeCallbacks(timeout);
+                for (String[] l : legendas) poeLegenda(l);
+                confere();
+            } else if (id == MPVLib.MpvEvent.MPV_EVENT_END_FILE && comecou) {   // com keep-open, só acaba assim quando dá erro
+                comecou = false;
+                motivo = "não abriu (" + sources.optJSONObject(index).optString("name") + ")";
+                next();
+            }
+        });
+    }
+    // duração errada = não é o filme
+    private void confere() {
+        long min = data.optLong("min"), max = data.optLong("max");
+        if (carregou && duration > 0 && (duration < min || (max > 0 && duration > max))) { carregou = false; comecou = false; motivo = "vídeo com duração errada"; duration = 0; next(); }
+    }
+
+    // ---------- legendas online: baixa antes, converte para UTF-8 e entrega o arquivo ao mpv ----------
+    private final List<String[]> legendas = new ArrayList<>();
+    private void poeLegenda(String[] l) { cmd("sub-add", l[0], "auto", "Online", l[1]); }
+    private void baixaLegendas() {
+        final JSONArray list = data.optJSONArray("subs");
+        if (list == null) return;
+        final File cache = getCacheDir();
+        new Thread(() -> {
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject x = list.optJSONObject(i);
+                try {
+                    java.net.URLConnection c = new java.net.URL(x.optString("url")).openConnection();
+                    c.setConnectTimeout(8000); c.setReadTimeout(8000);
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                    copia(c.getInputStream(), bytes);
+                    String texto;
+                    try { texto = java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString(); }
+                    catch (java.nio.charset.CharacterCodingException e) { texto = bytes.toString("windows-1252"); }
+                    File f = new File(cache, "leg" + i + ".srt");
+                    try (Writer w = new OutputStreamWriter(new FileOutputStream(f), "UTF-8")) { w.write(texto); }
+                    final String[] l = { f.getAbsolutePath(), x.optString("lang") };
+                    handler.post(() -> { if (mpv == null) return; legendas.add(l); if (carregou) poeLegenda(l); });
+                } catch (Exception ignored) { }
+            }
+        }).start();
     }
 
     private long delayMs = 0;
-    private String textLang;
-    private final Map<String, String> shifted = new HashMap<>();   // legenda original -> arquivo com atraso
-
     private float subScale() { return getSharedPreferences("cs", MODE_PRIVATE).getFloat("subScale", 1f); }
-
-    private void applySubSize() {
-        if (view.getSubtitleView() == null) return;
-        view.getSubtitleView().setApplyEmbeddedFontSizes(false);
-        view.getSubtitleView().setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subScale());
-    }
 
     // ---------- painel: Áudio · Legendas · Qualidade · Imagem ----------
     private static final int AUDIO = 0, SUBS = 1, QUAL = 2, IMG = 3, EPS = 4, SYNC = 5;
     private AlertDialog sheet;
     private LinearLayout tabs, list;
-    private boolean subsOff = false;
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
@@ -250,7 +394,7 @@ public class PlayerActivity extends AppCompatActivity {
             TextView h = label(c == 0 ? "ÁUDIO" : "LEGENDAS", 12, 0xFFA8A8A8);
             h.setPadding(dp(12), 0, 0, dp(6));
             list.addView(h);
-            trackRows(c == 0 ? C.TRACK_TYPE_AUDIO : C.TRACK_TYPE_TEXT);
+            trackRows(c == 1);
             if (c == 1) row("Tamanho e sincronia", "", null, false, () -> { sheet.dismiss(); panel(SYNC); });
             else row("Procurar dublado", "", null, false, () -> { sheet.dismiss(); panel(QUAL); });
             ScrollView sc = new ScrollView(this);
@@ -329,9 +473,9 @@ public class PlayerActivity extends AppCompatActivity {
                 tabs.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
             }
         }
-        if (tab == AUDIO) trackRows(C.TRACK_TYPE_AUDIO);
+        if (tab == AUDIO) trackRows(false);
         else if (tab == SUBS) {
-            trackRows(C.TRACK_TYPE_TEXT);
+            trackRows(true);
             row("Tamanho e sincronia ›", "", null, false, () -> fill(SYNC));
         } else if (tab == QUAL) {
             for (int i = 0; i < sources.length(); i++) {
@@ -343,9 +487,10 @@ public class PlayerActivity extends AppCompatActivity {
             }
         } else if (tab == IMG) {
             String[] names = { "Original", "16:9", "Cinema 21:9", "Preencher a tela" };
+            String w = get("video-params/w"), h = get("video-params/h");
             for (int i = 0; i < names.length; i++) {
                 final int n = i;
-                row(names[i], i == 0 && size.height > 0 ? size.width + "x" + size.height : "", null, i == mode, () -> { mode = n; applyShape(); fill(IMG); });
+                row(names[i], i == 0 && w != null && h != null ? w + "x" + h : "", null, i == mode, () -> { mode = n; applyShape(); fill(IMG); });
             }
         } else if (tab == EPS) {
             JSONArray eps = data.optJSONArray("eps");
@@ -358,9 +503,9 @@ public class PlayerActivity extends AppCompatActivity {
             row("‹ Legendas", "", null, false, () -> fill(SUBS));
             row("Aumentar a letra", Math.round(subScale() * 100) + "%", null, false, () -> scaleSubs(subScale() + 0.1f));
             row("Diminuir a letra", "", null, false, () -> scaleSubs(subScale() - 0.1f));
-            row("Atrasar a legenda", (delayMs / 1000f) + " s", null, false, () -> { sheet.dismiss(); shiftSubs(delayMs + 500); });
-            row("Adiantar a legenda", "", null, false, () -> { sheet.dismiss(); shiftSubs(delayMs - 500); });
-            row("Voltar ao padrão", "", null, false, () -> { scaleSubs(1f); if (delayMs != 0) { sheet.dismiss(); shiftSubs(0); } });
+            row("Atrasar a legenda", (delayMs / 1000f) + " s", null, false, () -> atrasa(delayMs + 500));
+            row("Adiantar a legenda", "", null, false, () -> atrasa(delayMs - 500));
+            row("Voltar ao padrão", "", null, false, () -> { delayMs = 0; set("sub-delay", "0"); scaleSubs(1f); });
         }
         // foco na opção marcada, para o controle remoto
         list.post(() -> {
@@ -401,165 +546,63 @@ public class PlayerActivity extends AppCompatActivity {
         list.addView(r, lp);
     }
 
-    private String trackName(Format f, int n) {
-        if (f.language == null || f.language.equals("und")) return f.label != null ? f.label : "Faixa " + n;
+    private String trackName(String lang, String title, int n) {
+        if (lang == null || lang.equals("und")) return title != null ? title : "Faixa " + n;
         Locale br = new Locale("pt", "BR");
-        String name = Locale.forLanguageTag(f.language).getDisplayLanguage(br);
-        return name.isEmpty() ? f.language : name.substring(0, 1).toUpperCase(br) + name.substring(1);
+        String codigo = lang.equals("pob") ? "pt" : lang;
+        String name = Locale.forLanguageTag(codigo).getDisplayLanguage(br);
+        if (name.isEmpty()) name = lang;
+        return name.substring(0, 1).toUpperCase(br) + name.substring(1);
     }
 
-    private void trackRows(int type) {
-        if (player == null) return;
-        List<Tracks.Group> groups = new ArrayList<>();
-        List<Integer> spots = new ArrayList<>();
-        for (Tracks.Group g : player.getCurrentTracks().getGroups())
-            if (g.getType() == type)
-                for (int j = 0; j < g.length; j++) if (g.isTrackSupported(j)) { groups.add(g); spots.add(j); }
-        Map<String, Integer> total = new HashMap<>(), seen = new HashMap<>();
-        for (int i = 0; i < groups.size(); i++) {
-            String key = trackName(groups.get(i).getTrackFormat(spots.get(i)), i + 1);
-            total.put(key, total.containsKey(key) ? total.get(key) + 1 : 1);
+    private void trackRows(boolean text) {
+        if (mpv == null) return;
+        String tipo = text ? "sub" : "audio", chave = text ? "sid" : "aid";
+        String total = get("track-list/count"), atual = get(chave);
+        if (text) row("Desativadas", "", null, "no".equals(atual), () -> { set("sid", "no"); sheet.dismiss(); });
+        Map<String, Integer> vistos = new HashMap<>();
+        int achou = 0;
+        for (int i = 0; total != null && i < Integer.parseInt(total); i++) {
+            String p = "track-list/" + i + "/";
+            if (!tipo.equals(get(p + "type"))) continue;
+            final String id = get(p + "id");
+            String name = trackName(get(p + "lang"), get(p + "title"), ++achou);
+            int vez = vistos.containsKey(name) ? vistos.get(name) + 1 : 1;
+            vistos.put(name, vez);
+            String codec = get(p + "codec");
+            row(vez > 1 ? name + " " + vez : name, codec == null ? "" : codec.toUpperCase(Locale.ROOT), null, id != null && id.equals(atual), () -> { set(chave, id); sheet.dismiss(); });
         }
-        boolean text = type == C.TRACK_TYPE_TEXT;
-        if (text) {
-            boolean any = false;
-            for (int i = 0; i < groups.size(); i++) any |= groups.get(i).isTrackSelected(spots.get(i));
-            row("Desativadas", "", null, !any, () -> {
-                subsOff = true;
-                player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
-                sheet.dismiss();
-            });
-        }
-        for (int i = 0; i < groups.size(); i++) {
-            Tracks.Group g = groups.get(i);
-            int j = spots.get(i);
-            String name = trackName(g.getTrackFormat(j), i + 1);
-            seen.put(name, seen.containsKey(name) ? seen.get(name) + 1 : 1);
-            row(total.get(name) > 1 ? name + " " + seen.get(name) : name, "", null, g.isTrackSelected(j), () -> {
-                if (text) subsOff = false;
-                player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-                    .setTrackTypeDisabled(type, false)
-                    .setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(), j)).build());
-                sheet.dismiss();
-            });
-        }
-        if (groups.isEmpty()) row("Nada disponível neste vídeo", "", null, false, () -> { });
+        if (achou == 0) row("Nada disponível neste vídeo", "", null, false, () -> { });
     }
 
     private void scaleSubs(float v) {
-        getSharedPreferences("cs", MODE_PRIVATE).edit().putFloat("subScale", Math.max(0.5f, Math.min(2.5f, v))).apply();
-        applySubSize();
+        float novo = Math.max(0.5f, Math.min(2.5f, v));
+        getSharedPreferences("cs", MODE_PRIVATE).edit().putFloat("subScale", novo).apply();
+        set("sub-scale", String.valueOf(novo));
         fill(SYNC);
     }
 
-    // o player do Android não atrasa legenda: baixa o .srt, soma o atraso aos tempos e recarrega
-    private void shiftSubs(long ms) {
-        final JSONArray list = data.optJSONArray("subs");
-        if (list == null || list.length() == 0) { Toast.makeText(this, "Só dá para ajustar o tempo das legendas online", Toast.LENGTH_LONG).show(); return; }
-        Toast.makeText(this, "Ajustando a legenda…", Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            Map<String, String> out = new HashMap<>();
-            for (int i = 0; ms != 0 && i < Math.min(list.length(), 8); i++) {
-                String url = list.optJSONObject(i).optString("url");
-                try {
-                    java.net.URLConnection c = new java.net.URL(url).openConnection();
-                    c.setConnectTimeout(8000); c.setReadTimeout(8000);
-                    java.io.File f = new java.io.File(getCacheDir(), "leg" + i + "_" + ms + ".srt");
-                    // ISO-8859-1 na ida e na volta mantém os bytes (acentos) como vieram
-                    try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(), "ISO-8859-1"));
-                         java.io.Writer w = new java.io.OutputStreamWriter(new java.io.FileOutputStream(f), "ISO-8859-1")) {
-                        java.util.regex.Pattern t = java.util.regex.Pattern.compile("(\\d+):(\\d\\d):(\\d\\d)[,.](\\d{3})");
-                        for (String line; (line = in.readLine()) != null; ) {
-                            if (line.contains("-->")) {
-                                java.util.regex.Matcher m = t.matcher(line);
-                                StringBuffer b = new StringBuffer();
-                                while (m.find()) {
-                                    long v = Math.max(0, Long.parseLong(m.group(1)) * 3600000 + Long.parseLong(m.group(2)) * 60000 + Long.parseLong(m.group(3)) * 1000 + Long.parseLong(m.group(4)) + ms);
-                                    m.appendReplacement(b, String.format(java.util.Locale.ROOT, "%02d:%02d:%02d,%03d", v / 3600000, v / 60000 % 60, v / 1000 % 60, v % 1000));
-                                }
-                                m.appendTail(b);
-                                line = b.toString();
-                            }
-                            w.write(line + "\n");
-                        }
-                    }
-                    out.put(url, Uri.fromFile(f).toString());
-                } catch (Exception ignored) { }
-            }
-            runOnUiThread(() -> {
-                if (isFinishing() || player == null) return;
-                if (ms != 0 && out.isEmpty()) { Toast.makeText(this, "Não consegui ajustar essa legenda", Toast.LENGTH_LONG).show(); return; }
-                delayMs = ms; shifted.clear(); shifted.putAll(out); open();
-            });
-        }).start();
+    private void atrasa(long ms) {
+        delayMs = ms;
+        set("sub-delay", String.valueOf(ms / 1000.0));
+        fill(SYNC);
     }
 
     private void open() {
-        release();
-        tocou = false; paradas.clear();
-        duration = 0;   // a duração de uma fonte anterior não pode marcar a próxima como "funcionou"
+        parar();
         JSONObject s = sources.optJSONObject(index);
         if (s == null) { fail(); return; }
         getSharedPreferences("cs", MODE_PRIVATE).edit().putString("tocando", data.optString("title") + " | " + s.optString("name")).commit();
-        if (!preparaTorrent(s)) { view.post(() -> next()); return; }
+        if (!preparaTorrent(s)) { handler.post(() -> next()); return; }
         boolean ehTorrent = s.has("hash");
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(30000);
-        if (ehTorrent) http.setReadTimeoutMs(90000);   // o pedaço pode demorar a chegar
+        set("network-timeout", ehTorrent ? "90" : "20");   // no torrent o pedaço pode demorar a chegar
+        cmd("change-list", "http-header-fields", "clr", "");
         JSONObject h = s.optJSONObject("headers");
-        if (h != null) {
-            Map<String, String> m = new HashMap<>();
-            for (Iterator<String> k = h.keys(); k.hasNext(); ) { String n = k.next(); m.put(n, h.optString(n)); }
-            http.setDefaultRequestProperties(m);
-        }
-        // limite de memória para o vídeo adiantado: baixo para o app não ser fechado (o torrent também gasta memória)
-        int reserva = (int) Math.min((ehTorrent ? 48L : 96L) * 1048576, Runtime.getRuntime().maxMemory() / 4);
-        androidx.media3.exoplayer.DefaultLoadControl carga = new androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(60000, 120000, 3000, 10000)
-            .setTargetBufferBytes(reserva)
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .build();
-        // se o decodificador principal do aparelho falhar, tenta o próximo em vez de desistir
-        androidx.media3.exoplayer.DefaultRenderersFactory render = new androidx.media3.exoplayer.DefaultRenderersFactory(this).setEnableDecoderFallback(true);
-        player = new ExoPlayer.Builder(this, render).setLoadControl(carga).setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http))).build();
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setPreferredAudioLanguage("pt").setPreferredTextLanguage(textLang).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subsOff).build());
-        applySubSize();
-        List<MediaItem.SubtitleConfiguration> subs = new ArrayList<>();
-        JSONArray list = data.optJSONArray("subs");
-        for (int i = 0; list != null && i < list.length(); i++) {
-            JSONObject x = list.optJSONObject(i);
-            subs.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse(shifted.containsKey(x.optString("url")) ? shifted.get(x.optString("url")) : x.optString("url")))
-                .setMimeType(MimeTypes.APPLICATION_SUBRIP).setLanguage(x.optString("lang")).build());
-        }
-        view.setPlayer(player);
-        player.addListener(new Player.Listener() {
-            @Override public void onPositionDiscontinuity(Player.PositionInfo de, Player.PositionInfo para, int razao) {
-                if (razao == Player.DISCONTINUITY_REASON_SEEK) { paradas.clear(); ignoraAte = android.os.SystemClock.elapsedRealtime() + 10000; }
-            }
-            @Override public void onVideoSizeChanged(VideoSize v) { size = v; view.post(() -> applyShape()); }
-            @Override public void onPlayerError(PlaybackException e) {
-                motivo = e.getErrorCodeName() + " (" + s.optString("name") + ")";
-                // link de streaming sem ".m3u8" no fim: o player não reconhece, então tenta a mesma fonte como HLS
-                if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && !s.has("mime") && !ehTorrent) {
-                    try { s.put("mime", MimeTypes.APPLICATION_M3U8); view.post(() -> open()); return; } catch (org.json.JSONException ignored) { }
-                }
-                next();
-            }
-            @Override public void onPlaybackStateChanged(int state) {
-                if (state == Player.STATE_READY) {
-                    long seg = player.getDuration() / 1000, min = data.optLong("min"), max = data.optLong("max");
-                    if (seg > 0 && (seg < min || (max > 0 && seg > max))) { handler.removeCallbacks(timeout); motivo = "vídeo com duração errada"; view.post(() -> next()); return; }   // não é o filme
-                    handler.removeCallbacks(timeout); tried = 0; tocou = true;
-                }
-                if (state == Player.STATE_ENDED) {
-                    if (jumped()) { Toast.makeText(PlayerActivity.this, "A fonte falhou.", Toast.LENGTH_SHORT).show(); view.post(() -> next()); }
-                    else ended();
-                }
-            }
-        });
-        player.setMediaItem(new MediaItem.Builder().setUri(s.optString("url")).setMimeType(s.has("mime") ? s.optString("mime") : null).setSubtitleConfigurations(subs).build(), position);
-        player.prepare();
-        player.play();
+        if (h != null) for (Iterator<String> k = h.keys(); k.hasNext(); ) { String n = k.next(); cmd("change-list", "http-header-fields", "append", n + ": " + h.optString(n)); }
+        set("start", String.valueOf((long) position));
+        set("pause", "no");
         lastPos = -1; run = 0; good = position;
+        cmd("loadfile", s.optString("url"), "replace");
         handler.postDelayed(watch, 2000);
         handler.postDelayed(timeout, ehTorrent ? 45000 : 50000);
         handler.removeCallbacks(baixando);
@@ -602,33 +645,64 @@ public class PlayerActivity extends AppCompatActivity {
         super.finish();
     }
 
-    private void release() {
+    // guarda onde parou e limpa o vigia do arquivo atual
+    private void parar() {
         handler.removeCallbacks(timeout);
         handler.removeCallbacks(watch);
+        paradas.clear();
         if (sheet != null && sheet.isShowing()) sheet.dismiss();
-        if (player == null) return;
-        for (androidx.media3.common.Tracks.Group g : player.getCurrentTracks().getGroups())
-            if (g.getType() == androidx.media3.common.C.TRACK_TYPE_TEXT && g.isSelected()) textLang = g.getTrackFormat(0).language;
-        if (player.getCurrentPosition() > 0) position = jumped() ? good : player.getCurrentPosition();   // salto: volta ao último ponto bom
-        if (player.getDuration() > 0) duration = player.getDuration();
-        player.release();
-        player = null;
+        if (carregou && tempo > 0) position = jumped() ? good : tempo;   // salto: volta ao último ponto bom
+        comecou = false; carregou = false; esperandoCache = false;
+        tempo = 0; duration = 0;   // a duração de uma fonte anterior não pode marcar a próxima como "funcionou"
+    }
+
+    private double total = 0;
+    private void release() {
+        total = duration;
+        parar();
+        handler.removeCallbacks(esconde);
+        if (mpv == null) return;
+        mpv.removeObserver(this);
+        mpv.destroy();
+        mpv = null;
     }
 
     @Override
     public void finish() {
         getSharedPreferences("cs", MODE_PRIVATE).edit().remove("tocando").apply();
-        release();
-        setResult(RESULT_OK, new Intent().putExtra("t", position).putExtra("d", duration).putExtra("goto", goTo).putExtra("fonte", duration > 0 ? index : -1));
+        if (mpv != null) release();
+        setResult(RESULT_OK, new Intent().putExtra("t", (long) (position * 1000)).putExtra("d", (long) (total * 1000)).putExtra("goto", goTo).putExtra("fonte", total > 0 ? index : -1));
         super.finish();
     }
 
-    @Override protected void onStop() { super.onStop(); if (player != null) player.pause(); }
+    @Override protected void onStop() { super.onStop(); set("pause", "yes"); }
     @Override protected void onDestroy() { handler.removeCallbacks(baixando); release(); soltaTorrent(); super.onDestroy(); }
 
+    // controle remoto: com os botões escondidos, esquerda/direita pulam e OK pausa
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
-        if (e.getKeyCode() == KeyEvent.KEYCODE_MENU) { if (e.getAction() == KeyEvent.ACTION_UP) panel(QUAL); return true; }
-        return (e.getKeyCode() != KeyEvent.KEYCODE_BACK && view.dispatchKeyEvent(e)) || super.dispatchKeyEvent(e);
+        int k = e.getKeyCode();
+        boolean aperta = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (k == KeyEvent.KEYCODE_BACK || over == null) return super.dispatchKeyEvent(e);
+        if (k == KeyEvent.KEYCODE_MENU) { if (!aperta) panel(QUAL); return true; }
+        if (k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || k == KeyEvent.KEYCODE_MEDIA_PLAY || k == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+            if (aperta && e.getRepeatCount() == 0) { if (k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) alterna(); else set("pause", k == KeyEvent.KEYCODE_MEDIA_PAUSE ? "yes" : "no"); }
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || k == KeyEvent.KEYCODE_MEDIA_REWIND) {
+            if (aperta) { pula(k == KeyEvent.KEYCODE_MEDIA_REWIND ? -10 : 10); mostra(); }
+            return true;
+        }
+        if (over.getVisibility() != View.VISIBLE) {
+            if (aperta) {
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) pula(k == KeyEvent.KEYCODE_DPAD_LEFT ? -10 : 10);
+                else if ((k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) && e.getRepeatCount() == 0) alterna();
+                mostra();
+                playPause.requestFocus();
+            }
+            return true;
+        }
+        mostra();
+        return super.dispatchKeyEvent(e);
     }
 }
