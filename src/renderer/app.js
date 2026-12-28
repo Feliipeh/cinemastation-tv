@@ -501,9 +501,9 @@ function pageHome(kind) {
   if (kind === 'all') rows.append(row('Continuar assistindo', () => juntaCont(cont, contSeries), juntoRow), top10Row(), row('Minha lista', () => fromLib(ST.list).slice(0, 60)), sagas);
   const last = Object.entries(ST.seen).filter(([k]) => ST.items[k]?.type === 'movie').sort((a, b) => (b[1].date || '').localeCompare(a[1].date || ''))[0];
   if (kind === 'all') {
-    rows.append(row('Em alta esta semana', () => list('/trending/all/week')), eraRow(), ...temas(3));
+    rows.append(row('Em alta esta semana', () => list('/trending/all/week')), ...calendario(), eraRow(), ...temas(3));
     if (last) rows.append(row('Porque você assistiu ' + ST.items[last[0]].title, () => list(`/movie/${ST.items[last[0]].id}/recommendations`, {}, 'movie')));
-    rows.append(row('Filmes populares', () => list('/movie/popular', {}, 'movie')), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG.slice(0, 5), 'movie'));
+    rows.append(row('Filmes populares', () => list('/movie/popular', {}, 'movie')), row('Séries populares', () => list('/tv/popular', {}, 'tv')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')));
     rows.append(row('Assistidos recentemente', () => fromLib(Object.entries(ST.seen).filter(([k]) => ST.items[k]).sort((a, b) => (b[1].date || '').localeCompare(a[1].date || '')).slice(0, 40).map(([k]) => k))));
   } else if (kind === 'movie') {
     rows.append(row('Continuar assistindo', cont, { make: wideCard, onRemove: removeProgress, removeTitle: 'Remover de Continuar assistindo' }), sagas, row('Populares agora', () => list('/movie/popular', {}, 'movie')), eraRow(), ...temas(3), row('Em cartaz', () => list('/movie/now_playing', {}, 'movie')), row('Mais bem avaliados', () => list('/movie/top_rated', {}, 'movie')), ...genreRows(MG, 'movie'));
@@ -540,16 +540,59 @@ const TEMAS = [
   ['FEITO', 'M17 1 33 12 17 23 1 12zm0 6a5 5 0 1 0 .1 0z', 'NO BRASIL', 'o melhor do nosso cinema', '#4ade80,#facc15,#60a5fa', '#facc15', { with_original_language: 'pt', with_origin_country: 'BR', 'vote_count.gte': 100 }],
 ];
 const embaralha = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(p => p[1]);
-function temas() {
-  return embaralha(TEMAS).map(([a, desenho, b, frase, grad, cor, filtro]) => {
+// ---------- calendário temático: a lista muda sozinha conforme a data do aparelho ----------
+// o código da palavra-chave é perguntado ao TMDB na hora, pelo nome em inglês
+async function porPalavra(nomes) {
+  const ids = [];
+  for (const n of nomes) {
+    const r = await T('/search/keyword', { query: n });
+    const k = (r.results || []).find(x => x.name.toLowerCase() === n);
+    if (k) ids.push(k.id);
+  }
+  return ids.length ? { with_keywords: ids.join('|') } : null;
+}
+function pascoa(ano) {
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, h = (19 * a + b - Math.floor(b / 4) - Math.floor((8 * b + 13) / 25) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), n = h + l - 7 * m + 114;
+  return new Date(ano, Math.floor(n / 31) - 1, (n % 31) + 1);
+}
+const CORACAO = 'M17 23 3 11C-1 7 2 1 8 1c4 0 7 2 9 5 2-3 5-5 9-5 6 0 9 6 5 10z', ESTRELA = 'M17 1l5 7 8 1-5 6 1 8-9-3-9 3 1-8-5-6 8-1z';
+function datasDe(hoje) {
+  const ano = hoje.getFullYear(), mes = hoje.getMonth() + 1, dia = hoje.getDate(), md = mes * 100 + dia;
+  const faltam = d => Math.round((d - new Date(ano, mes - 1, dia)) / 864e5);   // dias até a data
+  const domingo2 = m => new Date(ano, m - 1, 8 + (7 - new Date(ano, m - 1, 1).getDay()) % 7);   // 2º domingo do mês
+  const semana = d => faltam(d) >= 0 && faltam(d) <= 7, p = faltam(pascoa(ano));
+  if (dia === 13 && hoje.getDay() === 5) return ['SEXTA', ESTRELA, 'TREZE', 'não olhe para trás', '#fecaca,#ef4444,#7f1d1d', '#ef4444', ['slasher']];
+  if (md >= 1226 || md <= 106) return ['FELIZ', ESTRELA, 'ANO NOVO', 'viradas, recomeços e festas', '#fef3c7,#fbbf24,#c084fc', '#fbbf24', ['new year\'s eve', 'new year']];
+  if (p >= 47 && p <= 52) return ['É', ESTRELA, 'CARNAVAL', 'música do começo ao fim', '#f472b6,#facc15,#22d3ee', '#facc15', { with_genres: 10402 }];
+  if (p >= 0 && p <= 7) return ['FELIZ', ESTRELA, 'PÁSCOA', 'para ver com a família', '#fde68a,#f9a8d4,#a7f3d0', '#f9a8d4', ['easter']];
+  if (semana(domingo2(5))) return ['COISA', CORACAO, 'DE MÃE', 'para ver com ela', '#fbcfe8,#f472b6,#c084fc', '#f472b6', ['mother daughter relationship', 'mother son relationship']];
+  if (md >= 605 && md <= 612) return ['DIA DOS', CORACAO, 'NAMORADOS', 'para ver a dois', '#fecdd3,#fb7185,#f43f5e', '#fb7185', { with_genres: 10749 }];
+  if (semana(domingo2(8))) return ['COISA', ESTRELA, 'DE PAI', 'para ver com ele', '#bfdbfe,#60a5fa,#34d399', '#60a5fa', ['father son relationship', 'father daughter relationship']];
+  if (md >= 1005 && md <= 1012) return ['DIA DAS', ESTRELA, 'CRIANÇAS', 'animações para todas as idades', '#fde047,#fb923c,#38bdf8', '#fde047', { with_genres: '16,10751' }];
+  if (md >= 1018 && md <= 1031) return ['NOITE DE', ESTRELA, 'HALLOWEEN', 'apague as luzes', '#fdba74,#f97316,#a855f7', '#f97316', ['halloween']];
+  if (mes === 12) return ['ENFIM', ESTRELA, 'NATAL', 'clima de fim de ano', '#fecaca,#f87171,#4ade80', '#4ade80', ['christmas']];
+  return null;   // sem data especial: a lista não aparece
+}
+function calendario() {
+  const d = datasDe(new Date()); if (!d) return [];
+  const alvo = d[6];
+  return [temaRow(d, async () => {
+    const filtro = Array.isArray(alvo) ? await porPalavra(alvo) : alvo;
+    return filtro ? embaralha(await list('/discover/movie', { sort_by: 'popularity.desc', 'vote_count.gte': 100, ...filtro }, 'movie')) : [];
+  })];
+}
+function temaRow([a, desenho, b, frase, grad, cor], carrega) {
     const nome = `${a} ${b}`;
-    const sec = row(nome, async () => embaralha(await list('/discover/movie', { sort_by: 'popularity.desc', ...filtro }, 'movie')));
+    const sec = row(nome, carrega);
     sec.classList.add('era');
     const h = sec.querySelector('h2'), pinta = `style="background-image:linear-gradient(90deg,${grad})"`;
     h.setAttribute('aria-label', nome);
     h.innerHTML = `<span class="temalogo"><span class="eralogo" ${pinta}>${a}</span><svg viewBox="0 0 34 24" aria-hidden="true" style="color:${cor}"><path d="${desenho}" fill="currentColor" fill-rule="evenodd"/></svg><span class="eralogo" ${pinta}>${b}</span></span><span class="erasub">${frase}</span>`;
     return sec;
-  });
+}
+function temas() {
+  return embaralha(TEMAS).map(t => temaRow(t, async () => embaralha(await list('/discover/movie', { sort_by: 'popularity.desc', ...t[6] }, 'movie'))));
 }
 
 // ---------- sagas na home ----------
