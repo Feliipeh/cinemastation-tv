@@ -54,7 +54,7 @@ if (!/versionCode \d+/.test(g)) throw new Error('versionCode não encontrado no 
 fs.writeFileSync(gradle, g.replace(/versionCode \d+/, 'versionCode ' + (process.env.GITHUB_RUN_NUMBER || 1)));
 
 // player próprio (mpv, o mesmo do PC)
-for (const f of ['PlayerPlugin.java', 'PlayerActivity.java', 'TorrentServer.java']) fs.copyFileSync(path.join(root, 'src/tv/native', f), path.join(path.dirname(act), f));
+for (const f of ['PlayerPlugin.java', 'PlayerActivity.java', 'TorrentServer.java', 'TorrentService.java']) fs.copyFileSync(path.join(root, 'src/tv/native', f), path.join(path.dirname(act), f));
 // o mpv exige Android 8 ou mais novo
 const vars = path.join(root, 'android/variables.gradle');
 const v = fs.readFileSync(vars, 'utf8');
@@ -73,6 +73,7 @@ android.buildTypes.debug.debuggable false
 android.defaultConfig.ndk.abiFilters 'armeabi-v7a', 'arm64-v8a'
 `);
 let m2 = fs.readFileSync(man, 'utf8');
+m2 = m2.replace('</application>', '    <service android:name=".TorrentService" android:process=":torrent" android:exported="false" />\n    </application>');
 m2 = m2.replace('</application>', '    <activity android:name=".PlayerActivity" android:theme="@style/Theme.AppCompat.NoActionBar" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden" />\n    </application>');
 if (!m2.includes('usesCleartextTraffic')) m2 = m2.replace('<application', '<application android:usesCleartextTraffic="true"');
 if (!m2.includes('REQUEST_INSTALL_PACKAGES')) m2 = m2.replace('<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application');

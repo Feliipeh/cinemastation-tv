@@ -35,35 +35,60 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         set("panscan", mode == 3 ? "1.0" : "0.0");
     }
     private String motivo = "";
-    private TorrentServer torrent;
-    // enquanto o torrent não começa, mostra o andamento na tela
-    private final Runnable baixando = new Runnable() {
-        @Override public void run() {
-            if (torrent == null || carregou) return;
-            Toast.makeText(PlayerActivity.this, torrent.andamento(), Toast.LENGTH_SHORT).show();
-            handler.postDelayed(this, 5000);
-        }
-    };
+    private android.content.ServiceConnection ligacao;
 
-    private void soltaTorrent() { if (torrent != null) { torrent.fecha(); torrent = null; } }
-
-    // fonte com "hash" é torrent: liga o baixador e troca pelo endereço local
-    private boolean preparaTorrent(JSONObject s) {
-        String hash = s.optString("hash");
-        if (hash.isEmpty()) { soltaTorrent(); return true; }
-        try {
-            int idx = s.optInt("idx", -1);
-            if (torrent == null || !torrent.chave.equals(hash.toLowerCase() + ":" + idx)) {
-                soltaTorrent();
-                JSONArray t = s.optJSONArray("trackers");
-                String[] trackers = new String[t == null ? 0 : t.length()];
-                for (int i = 0; i < trackers.length; i++) trackers[i] = t.optString(i);
-                torrent = new TorrentServer(hash, idx, trackers, getExternalCacheDir() != null ? getExternalCacheDir() : getCacheDir());
-            }
-            s.put("url", torrent.url());
-            return true;
-        } catch (Throwable e) { motivo = "torrent não funciona neste aparelho: " + e.getClass().getSimpleName(); return false; }
+    private void soltaTorrent() {
+        if (ligacao == null) return;
+        android.content.ServiceConnection c = ligacao;
+        ligacao = null;
+        unbindService(c);   // o serviço para de baixar e apaga o arquivo
     }
+
+    // o torrent roda em outro processo; ele devolve um endereço local para o mpv tocar
+    private void ligaTorrent(final JSONObject s) {
+        final Bundle pedido = new Bundle();
+        pedido.putString("hash", s.optString("hash"));
+        pedido.putInt("idx", s.optInt("idx", -1));
+        JSONArray t = s.optJSONArray("trackers");
+        String[] trackers = new String[t == null ? 0 : t.length()];
+        for (int i = 0; i < trackers.length; i++) trackers[i] = t.optString(i);
+        pedido.putStringArray("trackers", trackers);
+        ligacao = new android.content.ServiceConnection() {
+            @Override public void onServiceConnected(android.content.ComponentName n, android.os.IBinder b) {
+                final android.content.ServiceConnection esta = this;
+                android.os.Messenger resposta = new android.os.Messenger(new Handler(android.os.Looper.getMainLooper()) {
+                    @Override public void handleMessage(android.os.Message m) {
+                        if (ligacao != esta || mpv == null) return;   // já trocou de fonte
+                        String texto = m.getData().getString("texto", "");
+                        if (m.what == TorrentService.PRONTO) toca(s, texto);
+                        else if (m.what == TorrentService.ANDAMENTO && !carregou) Toast.makeText(PlayerActivity.this, texto, Toast.LENGTH_SHORT).show();
+                        else if (m.what == TorrentService.FALHOU) { motivo = "torrent não funciona neste aparelho: " + texto; next(); }
+                    }
+                });
+                android.os.Message m = android.os.Message.obtain(null, TorrentService.ABRIR);
+                m.setData(pedido);
+                m.replyTo = resposta;
+                try { new android.os.Messenger(b).send(m); }
+                catch (android.os.RemoteException e) { motivo = "o torrent não respondeu"; next(); }
+            }
+            @Override public void onServiceDisconnected(android.content.ComponentName n) {
+                if (ligacao != this) return;
+                motivo = "o torrent caiu" + porQueCaiu();
+                Toast.makeText(PlayerActivity.this, "O torrent falhou" + porQueCaiu() + ". Tentando outra fonte…", Toast.LENGTH_LONG).show();
+                next();
+            }
+        };
+        if (!bindService(new Intent(this, TorrentService.class), ligacao, BIND_AUTO_CREATE)) { motivo = "não consegui iniciar o torrent"; handler.post(() -> next()); }
+    }
+
+    private String porQueCaiu() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return "";
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        for (android.app.ApplicationExitInfo i : am.getHistoricalProcessExitReasons(null, 0, 3))
+            if (i.getProcessName().endsWith(":torrent")) return " (código " + i.getReason() + ", sinal " + i.getStatus() + ")";
+        return "";
+    }
+
     private final Runnable timeout = () -> { motivo = "demorou demais para abrir"; next(); };
 
     // comecou: o mpv já está no arquivo atual; carregou: o arquivo abriu
@@ -615,7 +640,17 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         JSONObject s = sources.optJSONObject(index);
         if (s == null) { fail(); return; }
         etapa("preparando a fonte " + s.optString("name"));
-        if (!preparaTorrent(s)) { handler.post(() -> next()); return; }
+        soltaTorrent();
+        if (s.has("hash")) {
+            ligaTorrent(s);
+            handler.postDelayed(timeout, 45000);
+            return;
+        }
+        toca(s, s.optString("url"));
+    }
+
+    private void toca(JSONObject s, String endereco) {
+        handler.removeCallbacks(timeout);
         boolean ehTorrent = s.has("hash");
         set("network-timeout", ehTorrent ? "90" : "20");   // no torrent o pedaço pode demorar a chegar
         cmd("change-list", "http-header-fields", "clr", "");
@@ -625,11 +660,9 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         set("pause", "no");
         lastPos = -1; run = 0; good = position;
         etapa("abrindo " + s.optString("name"));
-        cmd("loadfile", s.optString("url"), "replace");
+        cmd("loadfile", endereco, "replace");
         handler.postDelayed(watch, 2000);
         handler.postDelayed(timeout, ehTorrent ? 45000 : 50000);
-        handler.removeCallbacks(baixando);
-        if (ehTorrent) handler.post(baixando);
     }
 
     // fim do episódio: conta 8 segundos e vai para o próximo
@@ -700,7 +733,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
     }
 
     @Override protected void onStop() { super.onStop(); set("pause", "yes"); }
-    @Override protected void onDestroy() { handler.removeCallbacks(baixando); release(); soltaTorrent(); super.onDestroy(); }
+    @Override protected void onDestroy() { release(); soltaTorrent(); super.onDestroy(); }
 
     // controle remoto: com os botões escondidos, esquerda/direita pulam e OK pausa
     @Override
