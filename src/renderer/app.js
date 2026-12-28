@@ -17,7 +17,7 @@ const ask = (msg, yes = 'Sim', no = 'Não') => new Promise(res => { const d = el
 
 // ---------- estado ----------
 let ST, LBW = [], LBL = [], CAT = {}, saveT;
-const blank = () => ({ v: 2, resolve: {}, items: {}, seen: {}, list: [], progress: {}, covers: {}, tickets: [], trophies: {}, sagas: {}, imdb: {}, custom: [], logos: {}, rt: {}, onboarded: false, stats: { nights: 0, picked: {}, retro: 0 }, opens: [], animeMap: {}, animeLists: {}, eps: {}, tvinfo: {}, credits: {}, people: {} });
+const blank = () => ({ v: 2, resolve: {}, items: {}, seen: {}, list: [], listas: [], progress: {}, covers: {}, tickets: [], trophies: {}, sagas: {}, imdb: {}, custom: [], logos: {}, rt: {}, onboarded: false, stats: { nights: 0, picked: {}, retro: 0 }, opens: [], animeMap: {}, animeLists: {}, eps: {}, tvinfo: {}, credits: {}, people: {} });
 const save = () => { clearTimeout(saveT); saveT = setTimeout(() => API.saveState(ST), 500); };
 const keyOf = (type, id) => (type === 'tv' ? 't:' : 'm:') + id;
 function norm(r, type) {
@@ -584,7 +584,43 @@ function gridPage(title, sub, items, extra, co) {
   if (!items.length) pg.append(el('div', { class: 'empty' }, 'Nada por aqui ainda.')); else { const g = el('div', { class: 'grid' }); items.forEach(i => g.append(card(i, co || {}))); pg.append(g); }
   main.append(pg); return pg;
 }
-const pageList = () => gridPage('Minha lista', `${ST.list.length} títulos para ver depois`, fromLib(ST.list), el('div', { class: 'tabsub' }, el('button', { class: 'btn red', onclick: () => go('night') }, 'Noite de Cinema — sortear um filme')), { onRemove: it => { toggleList(it); }, removeTitle: 'Tirar da lista' });
+// ---------- listas próprias ----------
+let LISTA = null;
+function novaLista(pronto) {
+  const inp = el('input', { placeholder: 'Nova lista (ex.: Ver com namorado)', maxlength: '40', style: 'padding:6px 12px;border-radius:20px;min-width:240px', onkeydown: e => { e.stopPropagation(); if (e.key === 'Enter') criar(); } });
+  const criar = () => {
+    const nome = inp.value.trim(); if (!nome) return inp.focus();
+    let l = ST.listas.find(x => x.nome.toLowerCase() === nome.toLowerCase());
+    if (!l) { l = { id: Date.now().toString(36), nome, keys: [] }; ST.listas.push(l); save(); }
+    inp.value = ''; pronto(l);
+  };
+  return el('span', { style: 'display:inline-flex;gap:6px' }, inp, el('button', { onclick: criar }, 'Criar'));
+}
+function seletorListas(it) {
+  const box = el('div', { class: 'chips' });
+  const muda = () => { save(); draw(); if (PAGE === 'list') go('list'); };
+  const draw = () => {
+    box.innerHTML = '';
+    ST.listas.forEach(l => { const on = l.keys.includes(it.key); box.append(el('button', { class: on ? 'on' : '', onclick: () => { keep(it); l.keys = on ? l.keys.filter(k => k !== it.key) : [it.key, ...l.keys]; muda(); } }, (on ? '✓ ' : '＋ ') + l.nome)); });
+    box.append(novaLista(l => { keep(it); if (!l.keys.includes(it.key)) l.keys.unshift(it.key); muda(); }));
+  };
+  draw(); return box;
+}
+function pageList() {
+  const l = ST.listas.find(x => x.id === LISTA), abre = id => { LISTA = id; go('list'); };
+  const abas = el('div', { class: 'chips', style: 'padding:0 4vw' },
+    el('button', { class: l ? '' : 'on', onclick: () => abre(null) }, `Minha lista (${ST.list.length})`),
+    ...ST.listas.map(x => el('button', { class: x === l ? 'on' : '', onclick: () => abre(x.id) }, `${x.nome} (${x.keys.length})`)),
+    novaLista(n => abre(n.id)));
+  if (!l) return gridPage('Minha lista', `${ST.list.length} títulos para ver depois`, fromLib(ST.list), el('div', {}, abas, el('div', { class: 'tabsub' }, el('button', { class: 'btn red', onclick: () => go('night') }, 'Noite de Cinema — sortear um filme'))), { onRemove: it => { toggleList(it); }, removeTitle: 'Tirar da lista' });
+  const nome = el('input', { value: l.nome, maxlength: '40', style: 'padding:8px 12px;border-radius:8px', onkeydown: e => { e.stopPropagation(); if (e.key === 'Enter') renomeia(); } });
+  const renomeia = () => { const n = nome.value.trim(); if (n) { l.nome = n; save(); go('list'); } };
+  let certeza = false;
+  const apagar = el('button', { class: 'btn ghost', onclick: () => { if (!certeza) { certeza = true; apagar.textContent = 'Toque de novo para excluir'; return; } ST.listas = ST.listas.filter(x => x !== l); save(); abre(null); } }, 'Excluir lista');
+  return gridPage(l.nome, l.keys.length ? `${l.keys.length} títulos` : 'Abra um filme ou série e toque em “＋ Outras listas”', fromLib(l.keys),
+    el('div', {}, abas, el('div', { class: 'tabsub' }, nome, el('button', { class: 'btn ghost', onclick: renomeia }, 'Renomear'), apagar)),
+    { onRemove: it => { l.keys = l.keys.filter(k => k !== it.key); save(); go('list'); }, removeTitle: 'Tirar desta lista' });
+}
 // ---------- busca única: nome mostra o título e parecidos; pedido descrito vai para a IA ----------
 const limpa = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 function ehNome(q, x) {
@@ -765,7 +801,8 @@ async function openDetails(it, mode) {
   const playBtn = el('button', { class: 'btn white', onclick: async () => { closeModal(); if (it.type === 'tv') await playNext(it); else play(it); } }, it.type === 'tv' ? '▶  Assistir' : pr && pr.d && pr.t / pr.d > 0.02 && pr.t / pr.d < 0.93 ? '▶  Continuar' : '▶  Assistir');
   const listBtn = el('button', { class: 'btn ghost' + (ST.list.includes(it.key) ? ' on' : ''), onclick: () => { toggleList(it); listBtn.classList.toggle('on', ST.list.includes(it.key)); listBtn.textContent = ST.list.includes(it.key) ? '✓ Na minha lista' : '＋ Minha lista'; } }, ST.list.includes(it.key) ? '✓ Na minha lista' : '＋ Minha lista');
   const seenBtn = el('button', { class: 'btn ghost' + (ST.seen[it.key] ? ' on' : ''), onclick: () => { toggleSeen(it); seenBtn.classList.toggle('on', !!ST.seen[it.key]); seenBtn.textContent = ST.seen[it.key] ? '✓ Já vi' : 'Marcar como visto'; } }, ST.seen[it.key] ? '✓ Já vi' : 'Marcar como visto');
-  act.append(...[playBtn, listBtn, seenBtn, el('button', { class: 'btn ghost', onclick: () => openDetails(it, 'cover') }, '✎ Editar capa'), pr ? el('button', { class: 'btn ghost', onclick: () => { closeModal(); removeProgress(it); } }, '✕ Tirar de Continuar assistindo') : null].filter(Boolean));
+  const maisBtn = el('button', { class: 'btn ghost', onclick: () => { const x = act.nextElementSibling; if (x?.classList.contains('chips')) x.remove(); else act.after(seletorListas(it)); } }, '＋ Outras listas');
+  act.append(...[playBtn, listBtn, maisBtn, seenBtn, el('button', { class: 'btn ghost', onclick: () => openDetails(it, 'cover') }, '✎ Editar capa'), pr ? el('button', { class: 'btn ghost', onclick: () => { closeModal(); removeProgress(it); } }, '✕ Tirar de Continuar assistindo') : null].filter(Boolean));
   const d = await T(`/${it.type}/${it.id}`, { append_to_response: 'credits,external_ids,recommendations' });
   if (MODAL_KEY !== it.key) return;
   if (d.error) return body.append(el('p', {}, 'Não consegui carregar os detalhes (' + d.error + ').'));
@@ -1978,7 +2015,7 @@ function animeFallback(it) {
   const big = el('div', { class: 'big' }); paint(big, it);
   m.append(el('div', { class: 'mbox' }, el('button', { class: 'mclose', onclick: closeModal }, '✕'), el('div', { class: 'cedit' }, el('div', { class: 'nresult', style: 'margin:0;padding:0;background:none;border:0' }, big, el('div', { class: 'ninfo' }, el('h1', {}, it.title),
     el('div', { class: 'meta' }, it.mal ? el('span', { style: 'color:#8fb4ff;font-weight:700' }, (it.src === 'anilist' ? 'AL ' : 'MAL ') + it.mal.toFixed(1)) : null, it.year ? el('span', {}, it.year) : null, it.eps ? el('span', {}, it.eps + ' episódios') : null, el('span', { class: 'tag' }, 'ANIME')),
-    el('p', {}, it.overview || 'Sem sinopse.'), el('div', { class: 'acts' }, el('button', { class: 'btn white', onclick: () => { closeModal(); playSearch(it); } }, '▶  Procurar no Stremio'), el('button', { class: 'btn ghost', onclick: () => toggleList(it) }, '＋ Minha lista'), el('button', { class: 'btn ghost', onclick: () => toggleSeen(it) }, '✓ Marcar como visto')))))));
+    el('p', {}, it.overview || 'Sem sinopse.'), el('div', { class: 'acts' }, el('button', { class: 'btn white', onclick: () => { closeModal(); playSearch(it); } }, '▶  Procurar no Stremio'), el('button', { class: 'btn ghost', onclick: () => toggleList(it) }, '＋ Minha lista'), el('button', { class: 'btn ghost', onclick: e => { const a = e.currentTarget.parentElement, x = a.nextElementSibling; if (x?.classList.contains('chips')) x.remove(); else a.after(seletorListas(it)); } }, '＋ Outras listas'), el('button', { class: 'btn ghost', onclick: () => toggleSeen(it) }, '✓ Marcar como visto')))))));
 }
 
 // ---------- retrospectiva ----------
