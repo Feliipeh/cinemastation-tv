@@ -273,7 +273,7 @@ function toggleList(it) {
 }
 function toggleSeen(it) {
   keep(it);
-  if (ST.seen[it.key]) removeSeen(it); else { ST.seen[it.key] = { date: localDate(), manual: true, at: Date.now() }; toast('Marcado como visto ✓', () => { delete ST.seen[it.key]; save(); refreshBadges(it.key); }); save(); refreshBadges(it.key); trophyCheck(); ensureRating(it, true); }
+  if (ST.seen[it.key]) removeSeen(it); else { const pr = ST.progress[it.key]; delete ST.progress[it.key]; ST.seen[it.key] = { date: localDate(), manual: true, at: Date.now() }; toast('Marcado como visto ✓', () => { delete ST.seen[it.key]; if (pr) ST.progress[it.key] = pr; save(); refreshBadges(it.key); }); save(); refreshBadges(it.key); trophyCheck(); ensureRating(it, true); }
 }
 function removeSeen(it, quiet) {
   const prev = ST.seen[it.key], tix = ST.tickets.filter(t => t.key === it.key); if (!prev) return;
@@ -773,7 +773,7 @@ async function openDetails(it, mode) {
   const mine = ST.seen[it.key];
   body.append(el('div', {}, el('div', { class: 'meta' }, el('span', { class: 'nota' }, '★ ' + (d.vote_average || 0).toFixed(1)), it.mal ? el('span', { style: 'color:#8fb4ff;font-weight:700' }, (it.src === 'anilist' ? 'AL ' : 'MAL ') + it.mal.toFixed(1)) : null, el('span', { class: 'imdbtag', style: 'color:#f5c518;font-weight:700' }, ST.imdb[it.key] != null ? 'IMDb ' + ST.imdb[it.key].toFixed(1) : ''), full.year ? el('span', {}, full.year) : null, full.runtime ? el('span', {}, full.runtime + ' min') : null, el('span', { class: 'tag' }, it.type === 'tv' ? 'SÉRIE' : 'FILME')),
     el('p', {}, d.overview || 'Sem sinopse disponível.'),
-    el('div', { style: 'margin-top:14px' }, el('div', { style: 'color:var(--mut);font-size:13px;margin-bottom:4px' }, 'Sua nota'), stars(mine?.rating || 0, v => { keep(it); ST.seen[it.key] = { ...(ST.seen[it.key] || { date: new Date().toISOString().slice(0, 10) }), rating: v }; save(); refreshBadges(it.key); seenBtn.classList.add('on'); seenBtn.textContent = '✓ Já vi'; trophyCheck(); }, 'small'))),
+    el('div', { style: 'margin-top:14px' }, el('div', { style: 'color:var(--mut);font-size:13px;margin-bottom:4px' }, 'Sua nota'), stars(mine?.rating || 0, v => { keep(it); ST.seen[it.key] = { ...(ST.seen[it.key] || { date: new Date().toISOString().slice(0, 10) }), rating: v }; if (it.type === 'movie') delete ST.progress[it.key]; save(); refreshBadges(it.key); seenBtn.classList.add('on'); seenBtn.textContent = '✓ Já vi'; trophyCheck(); }, 'small'))),
     el('div', { class: 'mside' }, peopleLine(it.type === 'tv' ? 'Criação: ' : 'Direção: ', it.type === 'tv' ? d.created_by || [] : (d.credits?.crew || []).filter(c => c.job === 'Director'), it, 'dir'), peopleLine('Elenco: ', (d.credits?.cast || []).slice(0, 10), it, 'act'), el('div', {}, el('b', {}, 'Gêneros: '), (d.genres || []).map(g => g.name).join(', '))));
   if (it.type === 'movie') mySagas().filter(x => x.sg.parts.some(p => sagaPk(p) === it.key)).slice(0, 1).forEach(x => {
     const n = x.sg.parts.findIndex(p => sagaPk(p) === it.key) + 1;
@@ -1109,7 +1109,7 @@ const duracaoMinima = (it, ficha) => ficha?.min || (it.type === 'movie' ? 1200 :
 // conta os segundos tocados em sequência (pausa não zera; salto ou troca de fonte zera)
 function pulouProFim(P, r) {
   const a = P.seq, d = a && a.src === P.cur ? r.t - a.t : null;
-  P.seq = { t: r.t, src: P.cur, s: d === null || d < -1 || d > 8 ? 0 : a.s + Math.max(0, d) };
+  P.seq = { t: r.t, src: P.cur, s: d === null ? 0 : a.s + (d > 0 && d <= 8 ? d : 0) };
   return (r.e || r.t / r.d >= 0.9) && P.seq.s < Math.min(60, r.d * 0.3);
 }
 async function poll() {
@@ -1405,7 +1405,7 @@ function roomMsg(R, ev) {
 }
 async function roomApplyLoad(item, s, e, by, keep) {
   const R = ROOM; if (!R || !item) return;
-  if (!keep) R.tk = null; R.item = item; R.s = s; R.e = e; R.quiet = Date.now() + 2500; if (!keep) R.status = 'waiting';
+  if (!keep) R.tk = null; R.item = item; R.s = s; R.e = e; R.last = null; R.quiet = Date.now() + 2500; if (!keep) R.status = 'waiting';
   if (by && by !== R.you) toast(`${roomName(by)} escolheu: ${item.title}${item.type === 'tv' ? ` · T${s}E${e}` : ''}`);
   const en = $('#end'); if (en && !en.classList.contains('hidden')) { en.classList.add('hidden'); en.innerHTML = ''; }
   closeModal(); HUDSIG = '';
@@ -1430,12 +1430,14 @@ function roomOnCtl(m) {
   if (m.act === 'play') R.status = 'playing'; else if (m.act === 'pause') R.status = 'paused';
   if (m.by && m.by !== R.you && m.in === 0) roomNote(`${roomName(m.by)}: ${m.act === 'play' ? '▶ deu play' : m.act === 'pause' ? 'pausou' : 'pulou para ' + Math.floor(m.time / 60) + ':' + String(Math.floor(m.time % 60)).padStart(2, '0')}`);
   if (!PLAYER || !wv) return;
+  const u = R.last; if (!(m.in > 0) && m.act !== 'play' && u?.d > 0 && u.t / u.d >= 0.93 && m.time / u.d >= 0.85) return;   // nos créditos, não me puxam
   if (m.in > 0) { roomExec('pause', m.time); roomCount(m.in / 1000, () => { R.status = 'playing'; R.quiet = Date.now() + 800; R.evq = Date.now() + 300; roomExec('play', null); }); HUDSIG = ''; roomHud(); }
   else roomExec(m.act === 'seek' ? 'seek' : m.act, m.time);
 }
 function roomOnTick(m) {   // correção de atraso: o anfitrião é a referência
   const R = ROOM; if (!R || !PLAYER || !wv || R.host === R.you || Date.now() < R.quiet) return;
   const r = R.last; if (!r || !(r.d > 0) || R.status === 'waiting' || !PLAYER.rd?.ready) return;
+  if (r.t / r.d >= 0.93 && m.time / r.d >= 0.85) return;
   if (Math.abs(r.t - m.time) > 2.5) roomExec(m.status === 'playing' ? 'play' : 'pause', m.time);
   else if (m.status === 'playing' && r.p) roomExec('play', null);
   else if (m.status === 'paused' && !r.p) roomExec('pause', null);
@@ -1451,7 +1453,7 @@ async function lerVideo(P) {
     if (antes.seeks !== st.seeks) q.push({ a: 'seek', t: st.t });
     if (antes.p !== st.p) q.push({ a: st.p ? 'pause' : 'play', t: st.t });
   }
-  return { t: st.t, d: st.d, p: st.p, q };
+  return { t: st.t, d: st.d, p: st.p, e: st.e, q };
 }
 async function roomTick() {
   const R = ROOM, P = PLAYER; if (!R || !P || !wv || R.busy) return; R.busy = true;
@@ -1464,6 +1466,7 @@ async function roomTick() {
         roomSend({ t: 'ready' }); HUDSIG = ''; roomHud(); }
       return;
     }
+    if (r.e || (r.d > 0 && r.d - r.t < 3)) { roomHud(); return; }   // meu filme acabou: a pausa do final não vai para a sala
     for (const ev of r.q) {
       if (Date.now() < (R.evq || 0)) continue;
       if (R.status === 'waiting') {   // apertar play antes de começar = pedir para começar
@@ -1575,15 +1578,21 @@ async function endScreen(it, s, e, prog) {
   const ta = el('textarea', { placeholder: 'Uma frase para lembrar desse filme (opcional)...' });
   const total = LBW.length + Object.values(ST.seen).filter(x => !x.lb).length;
   const recs = el('div', { class: 'minirow' });
+  // terminou o filme: já entra nos assistidos e nos ingressos, mesmo sem nota
+  const antes = ST.seen[it.key]; keep(it);
+  ST.seen[it.key] = { ...antes, date: localDate(), runtime: Math.round((prog?.d || 0) / 60) || CAT[it.key]?.runtime || 0, finishedAt: Date.now(), at: Date.now() };
+  delete ST.progress[it.key];
+  const salvo = { ...ticket }; ST.tickets.push(salvo); save(); refreshBadges(it.key); trophyCheck();
+  const fecha = () => { E.classList.add('hidden'); E.innerHTML = ''; if (PAGE === 'home') go('home'); };
   const done = el('button', { class: 'btn red', onclick: () => {
     review = ta.value.trim(); keep(it); const rt = Math.round((prog?.d || 0) / 60) || CAT[it.key]?.runtime || 0;
-    ST.seen[it.key] = { date: new Date().toISOString().slice(0, 10), rating, review, tags: [...tags], runtime: rt, finishedAt: Date.now(), ...(it.type === 'tv' ? { ep: `T${s}E${e}` } : {}) };
-    ST.tickets.push({ ...ticket, rating }); save(); refreshBadges(it.key); E.classList.add('hidden'); E.innerHTML = ''; toast('Salvo no seu diário '); trophyCheck(); ensureRating(it, true); if (PAGE === 'home') go('home');
+    ST.seen[it.key] = { ...ST.seen[it.key], rating: rating || antes?.rating || 0, review: review || antes?.review || '', tags: tags.size ? [...tags] : antes?.tags || [], runtime: rt, ...(it.type === 'tv' ? { ep: `T${s}E${e}` } : {}) };
+    salvo.rating = rating; save(); refreshBadges(it.key); E.classList.add('hidden'); E.innerHTML = ''; toast('Salvo no seu diário '); trophyCheck(); ensureRating(it, true); if (PAGE === 'home') go('home');
   } }, 'Concluir e salvar no diário');
   E.append(el('div', { class: 'bd', style: bgStyle(it.backdrop || it.poster) }), el('div', { class: 'grain' }), el('div', { class: 'endc' },
     el('div', { class: 'fim' }, 'FIM'), el('div', { class: 'lead' }, 'Você assistiu ', el('b', {}, it.title)),
     el('div', { class: 'stage' }, tk, el('div', {}, el('div', { style: 'color:var(--mut);margin-bottom:6px' }, 'Qual a sua nota?'), stars(0, v => { rating = v; setTicket(); }), chips, ta,
-      el('div', { class: 'stats' }, `Esse é o seu filme nº ${total + 1} no diário. ${CAT[it.key]?.runtime ? '' : ''}`), el('div', { class: 'endacts' }, done, el('button', { class: 'btn ghost', onclick: () => saveTicketPng({ ...ticket, rating }) }, 'Salvar ingresso'), el('button', { class: 'btn ghost', onclick: () => { E.classList.add('hidden'); E.innerHTML = ''; } }, 'Agora não')))),
+      el('div', { class: 'stats' }, `Esse é o seu filme nº ${total + 1} no diário. ${CAT[it.key]?.runtime ? '' : ''}`), el('div', { class: 'endacts' }, done, el('button', { class: 'btn ghost', onclick: () => saveTicketPng({ ...ticket, rating }) }, 'Salvar ingresso'), el('button', { class: 'btn ghost', onclick: fecha }, 'Fechar')))),
     el('div', { class: 'nextup' }, el('h3', {}, 'Para a próxima sessão'), recs)));
   const r = await T(`/${it.type}/${it.id}/recommendations`);
   doMeuGosto(r.results || []).filter(x => x.poster_path || window.__mock).slice(0, 8).forEach(x => { const c = card(norm(x, it.type)); c.onclick = () => { E.classList.add('hidden'); E.innerHTML = ''; openDetails(norm(x, it.type)); }; recs.append(c); });
@@ -2194,6 +2203,7 @@ async function enterProfile(p) {
   PROFILE = p; $('#profiles').classList.add('hidden'); main.innerHTML = '';
   const boot = await API.boot();
   ST = { ...blank(), ...(boot.state || {}) }; for (const k of Object.keys(blank())) if (ST[k] === undefined) ST[k] = blank()[k];
+  if (!ST.fixCont) { Object.keys(ST.seen).forEach(k => { if (ST.items[k]?.type === 'movie') delete ST.progress[k]; }); ST.fixCont = true; save(); }   // limpa o que já estava preso
   LBW = boot.watched; LBL = boot.watchlist; CAT = {}; pintaGear();
   if (!boot.hasKey) { $('#setup').classList.remove('hidden'); $('#keygo').onclick = async () => { const ok = await API.setKey($('#keyin').value); if (ok) { $('#setup').classList.add('hidden'); start(); } else toast('Chave inválida'); }; } else start();
 }
