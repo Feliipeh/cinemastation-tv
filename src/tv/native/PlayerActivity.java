@@ -510,8 +510,8 @@ public class PlayerActivity extends AppCompatActivity {
             for (Iterator<String> k = h.keys(); k.hasNext(); ) { String n = k.next(); m.put(n, h.optString(n)); }
             http.setDefaultRequestProperties(m);
         }
-        // guarda bem mais vídeo adiantado (até 2 min), dentro do que a memória do aparelho aguenta
-        int reserva = (int) Math.min(220L * 1048576, Runtime.getRuntime().maxMemory() * 4 / 10);
+        // limite de memória para o vídeo adiantado: baixo para o app não ser fechado (o torrent também gasta memória)
+        int reserva = (int) Math.min((ehTorrent ? 48L : 96L) * 1048576, Runtime.getRuntime().maxMemory() / 4);
         androidx.media3.exoplayer.DefaultLoadControl carga = new androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(60000, 120000, 3000, 10000)
             .setTargetBufferBytes(reserva)
