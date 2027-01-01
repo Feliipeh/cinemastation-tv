@@ -139,6 +139,14 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
     }
     // travou várias vezes (10 marcas de 2 s em 90 s, sem pausa nem pulo): troca de fonte sozinho
     private boolean manual = false;
+    // TV ao vivo: sem duração nem ponto salvo; se o sinal cair ou congelar, troca de fonte
+    private boolean aoVivo = false, tocou = false;
+    private double ultimoVivo = -1;
+    private int parado = 0, quedas = 0;
+    private void caiu() {
+        if (++quedas > sources.length() * 3) { motivo = "o sinal caiu várias vezes"; fail(); return; }
+        next();
+    }
     private int trocas = 0;
     private long ignoraAte = 0;
     private final ArrayDeque<Long> paradas = new ArrayDeque<>();
@@ -160,6 +168,11 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
                     modoCompleto();
                     return;
                 }
+            }
+            if (aoVivo && carregou && !pausado) {
+                parado = Math.abs(tempo - ultimoVivo) < 0.5 ? parado + 1 : 0;
+                ultimoVivo = tempo;
+                if (parado >= 8) { motivo = "o sinal congelou"; caiu(); return; }   // 16 s sem andar
             }
             if (travando()) {
                 trocas++;
@@ -268,6 +281,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
             data = new JSONObject(getIntent().getStringExtra("data"));
             sources = data.getJSONArray("sources");
             position = data.optDouble("start", 0);
+            aoVivo = data.optBoolean("live");
         } catch (Exception e) { finish(); return; }
         direto = getSharedPreferences("cs", MODE_PRIVATE).getBoolean("direto", ehTv());
         if (!criaMpv()) { fail(); return; }
@@ -370,7 +384,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
     @Override public void eventProperty(String n, double v) {
         handler.post(() -> {
             if (mpv == null || !comecou) return;
-            if (n.equals("time-pos")) { tempo = v; if (!arrastando) bar.setProgress((int) v); left.setText(relogio(duration - v)); }
+            if (n.equals("time-pos")) { tempo = v; if (!arrastando) bar.setProgress((int) v); left.setText(aoVivo ? "AO VIVO" : relogio(duration - v)); if (aoVivo) bar.setVisibility(View.INVISIBLE); }
             else if (n.equals("duration")) { duration = v; bar.setMax((int) v); bar.setKeyProgressIncrement(10); confere(); }
         });
     }
@@ -380,7 +394,8 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
             if (n.equals("pause")) { pausado = v; playPause.setText(v ? "Continuar" : "Pausar"); mostra(); }
             else if (n.equals("paused-for-cache")) esperandoCache = v;
             else if (n.equals("eof-reached") && v && carregou) {
-                if (jumped()) { Toast.makeText(this, "A fonte falhou.", Toast.LENGTH_SHORT).show(); motivo = "a fonte pulou para o final"; next(); }
+                if (aoVivo) { motivo = "o sinal caiu"; caiu(); }
+                else if (jumped()) { Toast.makeText(this, "A fonte falhou.", Toast.LENGTH_SHORT).show(); motivo = "a fonte pulou para o final"; next(); }
                 else ended();
             }
         });
@@ -391,7 +406,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
             if (id == MPVLib.MpvEvent.MPV_EVENT_START_FILE) comecou = true;
             else if (id == MPVLib.MpvEvent.MPV_EVENT_SEEK) { paradas.clear(); ignoraAte = android.os.SystemClock.elapsedRealtime() + 10000; }
             else if (id == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED && comecou) {
-                carregou = true; tried = 0;
+                carregou = true; tried = 0; tocou = true;
                 etapa("tocando " + sources.optJSONObject(index).optString("name"));
                 handler.removeCallbacks(timeout);
                 for (String[] l : legendas) poeLegenda(l);
@@ -718,13 +733,13 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         cmd("change-list", "http-header-fields", "clr", "");
         JSONObject h = s.optJSONObject("headers");
         if (h != null) for (Iterator<String> k = h.keys(); k.hasNext(); ) { String n = k.next(); cmd("change-list", "http-header-fields", "append", n + ": " + h.optString(n)); }
-        set("start", String.valueOf((long) position));
+        set("start", aoVivo ? "none" : String.valueOf((long) position));
         set("pause", "no");
         lastPos = -1; run = 0; good = position;
         etapa("abrindo " + s.optString("name"));
         cmd("loadfile", endereco, "replace");
         handler.postDelayed(watch, 2000);
-        handler.postDelayed(timeout, ehTorrent ? 45000 : 30000);
+        handler.postDelayed(timeout, ehTorrent ? 45000 : aoVivo ? 15000 : 30000);
     }
 
     // fim do episódio: conta 8 segundos e vai para o próximo
@@ -769,6 +784,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
         handler.removeCallbacks(watch);
         paradas.clear();
         conferidas = 0;
+        parado = 0; ultimoVivo = -1;
         if (legenda != null) legenda.setText("");
         if (sheet != null && sheet.isShowing()) sheet.dismiss();
         if (carregou && tempo > 0) position = jumped() ? good : tempo;   // salto: volta ao último ponto bom
@@ -792,7 +808,7 @@ public class PlayerActivity extends AppCompatActivity implements MPVLib.EventObs
     public void finish() {
         getSharedPreferences("cs", MODE_PRIVATE).edit().remove("tocando").apply();
         if (mpv != null) release();
-        setResult(RESULT_OK, new Intent().putExtra("t", (long) (position * 1000)).putExtra("d", (long) (total * 1000)).putExtra("goto", goTo).putExtra("fonte", total > 0 ? index : -1));
+        setResult(RESULT_OK, new Intent().putExtra("t", (long) (position * 1000)).putExtra("d", (long) (total * 1000)).putExtra("goto", goTo).putExtra("fonte", total > 0 || (aoVivo && tocou) ? index : -1));
         super.finish();
     }
 

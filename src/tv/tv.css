@@ -62,3 +62,4 @@ html.tvapp *{scroll-behavior:auto!important}
 /* capa enquanto procura a fonte (no Android o player é uma tela separada) */
 html.tvapp #cover{position:fixed;z-index:90}
 html.phone #tabs a[data-page=soon]::before{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 2h2v2h6V2h2v2h4v18H3V4h4zM5 10v10h14V10z'/%3E%3C/svg%3E")}
+html.phone #tabs{grid-template-columns:repeat(7,minmax(0,1fr))}html.phone #tabs a{font-size:9px}

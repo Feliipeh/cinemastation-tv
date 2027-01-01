@@ -439,7 +439,7 @@ function go(page, q) {
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.page === tabKey)); $('#gear').classList.toggle('on', ['diary', 'retro', 'trophies'].includes(page));
   main.innerHTML = '';
   atualizaNovos().catch(() => {});
-  ({ soon: pageSoon, anime: pageAnime, night: pageNight, retro: pageRetro, trophies: pageTrophies, home: () => pageHome('all'), tv: () => pageHome('tv'), movie: () => pageHome('movie'), list: pageList, diary: pageDiary, search: pageSearch, ai: pageAI }[page])();
+  ({ live: pageAoVivo, soon: pageSoon, anime: pageAnime, night: pageNight, retro: pageRetro, trophies: pageTrophies, home: () => pageHome('all'), tv: () => pageHome('tv'), movie: () => pageHome('movie'), list: pageList, diary: pageDiary, search: pageSearch, ai: pageAI }[page])();
 }
 async function loadHero(kind, host) {
   const ep = kind === 'tv' ? '/trending/tv/day' : kind === 'movie' ? '/trending/movie/day' : '/trending/all/day';
@@ -2333,6 +2333,162 @@ async function settingsModal() {
     h('Letterboxd (opcional)'), note(`Quem usa Letterboxd pode importar o histórico: Letterboxd → Settings → Import & Export → Export your data. ${LBW.length || LBL.length ? `Importado: ${LBW.length} assistidos, ${LBL.length} na watchlist.` : ''}`),
     el('div', { class: 'crow' }, el('button', { onclick: async () => { const r = await API.importCsv(); if (!r) return; const b = await API.boot(); LBW = b.watched; LBL = b.watchlist; toast(`Importado: ${r.watched} assistidos, ${r.watchlist} na watchlist`); closeModal(); importLB(); } }, 'Importar arquivos CSV…')),
     adv, ver)));
+}
+
+// ---------- TV ao vivo (listas M3U públicas) ----------
+const GH = 'https://raw.githubusercontent.com/';
+// cada item é uma lista; dentro dele, o segundo endereço só é usado se o primeiro falhar
+const TVL_PAISES = {
+  br: { nome: 'Brasil', grupo: 'Brazil', listas: [['https://iptv-org.github.io/iptv/countries/br.m3u'], [GH + 'iptv-org/iptv/master/streams/br.m3u']] },
+  pt: { nome: 'Portugal', grupo: 'Portugal', listas: [['https://iptv-org.github.io/iptv/countries/pt.m3u'], [GH + 'iptv-org/iptv/master/streams/pt.m3u']] },
+  us: { nome: 'EUA', grupo: 'USA', listas: [['https://iptv-org.github.io/iptv/countries/us.m3u', GH + 'iptv-org/iptv/master/streams/us.m3u']] },
+};
+const TVL_EXTRA = GH + 'Free-TV/IPTV/master/playlist.m3u8';
+const TVL_CATS = { General: 'Geral', News: 'Notícias', Sports: 'Esportes', Movies: 'Filmes', Series: 'Séries', Kids: 'Infantil', Animation: 'Animação', Music: 'Música', Religious: 'Religiosos', Entertainment: 'Entretenimento', Documentary: 'Documentários', Education: 'Educativos', Culture: 'Cultura', Legislative: 'Legislativos', Business: 'Negócios', Lifestyle: 'Estilo de vida', Comedy: 'Comédia', Shop: 'Compras', Family: 'Família', Classic: 'Clássicos', Weather: 'Tempo', Outdoor: 'Natureza', Travel: 'Viagem', Cooking: 'Culinária', Science: 'Ciência', Auto: 'Carros', Relax: 'Relax' };
+const tvlCache = {};
+let tvlPais = 'br', tvlCat = 'Todos', tvlBusca = '', tvlSeq = 0;
+
+function tvlLer(txt, soGrupo) {
+  const out = []; let c = null;
+  for (let l of txt.split('\n')) {
+    l = l.trim(); if (!l) continue;
+    if (l.startsWith('#EXTINF')) {
+      const at = {}; l.replace(/([\w-]+)="([^"]*)"/g, (_, k, v) => { at[k] = v; });
+      const virg = l.indexOf(',', l.lastIndexOf('"') + 1), nome = l.slice(virg + 1).trim();
+      c = { nome, id: (at['tvg-id'] || '').split('@')[0], logo: at['tvg-logo'] || '', grupo: at['group-title'] || '', headers: {} };
+      if (at['http-referrer']) c.headers.Referer = at['http-referrer'];
+      if (at['http-user-agent']) c.headers['User-Agent'] = at['http-user-agent'];
+    } else if (l.startsWith('#EXTVLCOPT') && c) {
+      const m = l.match(/http-(referrer|user-agent)=(.+)/i); if (m) c.headers[m[1].toLowerCase() === 'referrer' ? 'Referer' : 'User-Agent'] = m[2].trim();
+    } else if (!l.startsWith('#') && c) {
+      // o player não abre páginas do YouTube/Twitch; canais adultos ficam de fora
+      if (/^https?:\/\/[^\s<>"'`]+$/i.test(l) && !/youtube\.com|youtu\.be|twitch\.tv|dailymotion\.com/i.test(l) && !/xxx|adult/i.test(c.grupo) && (!soGrupo || c.grupo === soGrupo)) out.push({ ...c, url: l });
+      c = null;
+    }
+  }
+  return out;
+}
+const tvlLimpo = n => n.replace(/\([^)]*\d{3,4}[pi][^)]*\)|\[[^\]]*\]|[Ⓐ-ⓩ]/g, '').trim();
+const tvlChave = n => tvlLimpo(n).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\b(hd|sd|fhd)\b|[^a-z0-9+]/g, '');
+const tvlNota = f => (/geo-?blocked/i.test(f.bruto) ? -20 : 0) + (/not 24\/7/i.test(f.bruto) ? -10 : 0) + (f.res >= 720 ? 3 : f.res ? 1 : 2) + (f.url.startsWith('https') ? 1 : 0);
+// junta o mesmo canal vindo de listas diferentes: cada endereço vira uma fonte reserva
+function tvlJuntar(itens) {
+  const porNome = new Map(), porId = new Map(), canais = [];
+  for (const x of itens) {
+    const k = tvlChave(x.nome); if (!k) continue;
+    let c = (x.id && porId.get(x.id)) || porNome.get(k);
+    if (!c) canais.push(c = { key: k, nome: tvlLimpo(x.nome), logo: '', cats: [], fontes: [] });
+    porNome.set(k, c); if (x.id) porId.set(x.id, c);
+    c.logo ||= x.logo;
+    for (const g of x.grupo.split(';')) if (TVL_CATS[g] && !c.cats.includes(TVL_CATS[g])) c.cats.push(TVL_CATS[g]);
+    if (!c.fontes.some(f => f.url === x.url)) c.fontes.push({ url: x.url, headers: x.headers, bruto: x.nome, res: +(x.nome.match(/(\d{3,4})[pi]\b/) || [])[1] || 0 });
+  }
+  for (const c of canais) c.fontes.sort((a, b) => tvlNota(b) - tvlNota(a));
+  return canais.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+async function tvlBaixar(enderecos, soGrupo) {
+  for (const u of enderecos) {
+    try {
+      const r = await fetch(u, { signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
+      if (r.ok) { const l = tvlLer(await r.text(), soGrupo); if (l.length) return l; }
+    } catch {}
+  }
+  return [];
+}
+async function tvlCanais(pais) {
+  const hit = tvlCache[pais]; if (hit && Date.now() - hit.t < 30 * 60 * 1000) return hit.l;
+  const p = TVL_PAISES[pais];
+  const listas = await Promise.all([...p.listas.map(e => tvlBaixar(e)), tvlBaixar([TVL_EXTRA], p.grupo)]);
+  const l = tvlJuntar(listas.flat());
+  if (!l.length) throw new Error('sem canais');
+  tvlCache[pais] = { t: Date.now(), l }; return l;
+}
+// a fonte que funcionou da última vez vem primeiro
+function tvlFontes(c) {
+  const boa = localStorage.getItem('cs:tvfonte:' + c.key);
+  return [...c.fontes].sort((a, b) => (b.url === boa) - (a.url === boa));
+}
+
+function tvlCartao(c, redesenha) {
+  ST.tvFav ||= [];
+  const fav = ST.tvFav.includes(c.key);
+  const logo = el('div', { class: 'tvl-logo' }, el('span', {}, c.nome.slice(0, 2).toUpperCase()));
+  if (c.logo) { const i = el('img', { referrerpolicy: 'no-referrer', alt: '' }); i.onload = () => logo.replaceChildren(i); i.src = c.logo; }
+  return el('div', { class: 'tvl-card' },
+    el('button', { class: 'tvl-abrir', onclick: () => tvlTocar(c) }, logo, el('b', {}, c.nome), el('small', {}, `${c.fontes.length} fonte${c.fontes.length > 1 ? 's' : ''}`)),
+    el('button', { class: 'tvl-fav' + (fav ? ' on' : ''), title: 'Favorito', onclick: () => { ST.tvFav = fav ? ST.tvFav.filter(k => k !== c.key) : [...ST.tvFav, c.key]; save(); redesenha(); } }, fav ? '★' : '☆'));
+}
+function pageAoVivo() {
+  const corpo = el('div', {}, el('div', { class: 'empty' }, 'Carregando canais…'));
+  const paises = el('div', { class: 'soonbar' }, ...Object.entries(TVL_PAISES).map(([id, p]) => el('button', { class: id === tvlPais ? 'on' : '', onclick: () => { tvlPais = id; tvlCat = 'Todos'; go('live'); } }, p.nome)));
+  main.append(el('div', { class: 'page tvl' }, el('h1', {}, 'TV ao vivo'), paises, corpo));
+  const pais = tvlPais;
+  tvlCanais(pais).then(canais => {
+    if (!corpo.isConnected || pais !== tvlPais) return;
+    const cats = ['Todos', 'Favoritos', ...new Set(canais.flatMap(c => c.cats))];
+    const grade = el('div', { class: 'tvl-grid' }), mais = el('button', { class: 'btn ghost tvl-mais' }, 'Carregar mais');
+    let limite = 120;
+    const desenha = () => {
+      ST.tvFav ||= [];
+      const q = tvlChave(tvlBusca);
+      const l = canais.filter(c => (tvlCat === 'Todos' || (tvlCat === 'Favoritos' ? ST.tvFav.includes(c.key) : c.cats.includes(tvlCat))) && (!q || c.key.includes(q)));
+      grade.replaceChildren(...l.slice(0, limite).map(c => tvlCartao(c, desenha)));
+      if (!l.length) grade.append(el('div', { class: 'empty' }, tvlCat === 'Favoritos' ? 'Marque a estrela de um canal para ele aparecer aqui.' : 'Nenhum canal encontrado.'));
+      mais.style.display = l.length > limite ? '' : 'none';
+    };
+    mais.onclick = () => { limite += 120; desenha(); };
+    const chips = el('div', { class: 'soonbar tvl-cats' }, ...cats.map(n => el('button', { class: n === tvlCat ? 'on' : '', onclick: e => { tvlCat = n; limite = 120; chips.querySelectorAll('button').forEach(b => b.classList.remove('on')); e.currentTarget.classList.add('on'); desenha(); } }, n)));
+    const busca = el('input', { class: 'tvl-busca', placeholder: 'Buscar canal…', value: tvlBusca });
+    busca.addEventListener('input', () => { tvlBusca = busca.value; limite = 120; desenha(); });
+    corpo.replaceChildren(busca, chips, grade, mais); desenha();
+  }).catch(() => { if (corpo.isConnected) corpo.replaceChildren(el('div', { class: 'empty' }, 'Não consegui baixar as listas de canais. Confira a internet e abra a aba de novo.')); });
+}
+
+// toca o canal: se a fonte não abrir, cair ou congelar, passa para a próxima
+async function tvlTocar(c) {
+  const fontes = tvlFontes(c);
+  if (window.TV_LIVE) return window.TV_LIVE(c, fontes);
+  if (!API.mpvOpen || !API.mpvLive) return toast('A TV ao vivo precisa do player do app (Windows).');
+  document.querySelector('.tvl-box')?.remove();
+  const eu = ++tvlSeq, msg = el('p', {}, '');
+  const parar = () => { tvlSeq++; caixa.remove(); API.mpvClose(); };
+  const caixa = el('div', { class: 'ask tvl-box' }, el('div', { class: 'askbox' }, el('h3', {}, c.nome), msg, el('div', { class: 'btns' }, el('button', { class: 'btn ghost', onclick: parar }, 'Fechar'))));
+  document.body.append(caixa);
+  const vivo = () => eu === tvlSeq && caixa.isConnected;
+  let i = 0, falhas = 0, motivo = '';
+  while (vivo() && falhas < fontes.length) {
+    const n = i % fontes.length, f = fontes[n];
+    msg.textContent = `Abrindo fonte ${n + 1} de ${fontes.length}…`;
+    const r = await API.mpvOpen(f.url, 0, { live: true, title: c.nome, headers: f.headers });
+    if (!vivo()) return;
+    if (!r.ok) {
+      if (r.why === 'cancel') return parar();
+      if (r.why === 'install') { motivo = 'Não consegui instalar o player.'; break; }
+      i++; falhas++; continue;
+    }
+    localStorage.setItem('cs:tvfonte:' + c.key, f.url);
+    msg.textContent = `Assistindo pela fonte ${n + 1} de ${fontes.length}. No player, a tecla N troca de fonte e Esc fecha.`;
+    API.mpvCtl('msg', `Fonte ${n + 1} de ${fontes.length} · N troca de fonte`, 4000);
+    const inicio = Date.now(); let ultimo = -1, andou = Date.now();
+    for (;;) {
+      await new Promise(ok => setTimeout(ok, 2000));
+      const s = await API.mpvLive();
+      if (!vivo()) return;
+      if (!s.on) {
+        if (s.code === 0) return parar();   // a pessoa fechou o player
+        if (s.code === 5) falhas = 0; else falhas++;   // 5 = tecla N
+        break;
+      }
+      if (s.p || s.t !== ultimo) { ultimo = s.t; andou = Date.now(); }
+      if (Date.now() - inicio > 60000) falhas = 0;
+      if (s.e || Date.now() - andou > 16000) { await API.mpvClose(); falhas++; break; }
+    }
+    i++;
+  }
+  if (!vivo()) return;
+  await API.mpvClose();
+  msg.textContent = motivo || 'Nenhuma fonte deste canal está funcionando agora.';
+  caixa.querySelector('.btns').prepend(el('button', { class: 'btn red', onclick: () => { caixa.remove(); tvlTocar(c); } }, 'Tentar de novo'));
 }
 
 // ---------- início ----------

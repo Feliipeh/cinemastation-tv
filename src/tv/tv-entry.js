@@ -340,6 +340,16 @@ async function tocar(it, s, e, tela) {
   if (prox) { window.CS_SEGUE = true; return play(it, prox[0], prox[1]); }
 };
 
+// ---------------- TV ao vivo: o player nativo troca de fonte sozinho ----------------
+window.TV_LIVE = async (canal, fontes) => {
+  const v = (await CsPlayer.shell().catch(() => ({ v: 1 }))).v;
+  if (v < 31) return say('Instale a atualização do app (APK) para ver a TV ao vivo.');
+  const sources = fontes.map((f, i) => ({ url: f.url, headers: f.headers, name: `Fonte ${i + 1}` + (f.res ? ` · ${f.res}p` : '') }));
+  const res = await CsPlayer.play({ live: true, eps: [], ep: -1, sources, start: 0, title: canal.nome, min: 0, max: 0, subs: [] });
+  if (res.fonte >= 0) LS.setItem('cs:tvfonte:' + canal.key, sources[res.fonte].url);
+  if (res.failed) say(`Nenhuma fonte deste canal está funcionando agora. ${res.why || ''}`);
+};
+
 // ---------------- botão Voltar do controle ----------------
 const shown = q => { const e = document.querySelector(q); return !!e && !e.classList.contains('hidden'); };
 let saiu = 0;
