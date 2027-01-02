@@ -10,7 +10,7 @@ const hash = s => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0
 const PATHS = { room: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M16 3.500a4 4 0 0 1 0 7.500M18 15c2.500.700 4 2.700 4 6', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4.500v5M8 14.500v5', lock: 'M6 11h12v10H6zM8.500 11V7.500a3.500 3.500 0 0 1 7 0V11', trophy: 'M7 4h10v5a5 5 0 0 1-10 0zM7 6H3.500c0 3 1.500 4.500 4 4.500M17 6h3.500c0 3-1.500 4.500-4 4.500M12 14v4M8 21h8M10 18h4' };
 const icon = n => { const d = el('span', { class: 'ico' }); d.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${PATHS[n]}"/></svg>`; return d; };
 const IMG = (p, s = 'w342') => (p ? `https://image.tmdb.org/t/p/${s}${p}` : '');
-const bgStyle = p => (p ? `background-image:url("${IMG(p, 'w1280')}")` : `background-image:linear-gradient(135deg,hsl(${hash(p) % 360},45%,22%),#0a0a12)`);
+const bgStyle = p => (p ? `background-image:url("${IMG(p, LEVE ? 'w780' : 'w1280')}")` : `background-image:linear-gradient(135deg,hsl(${hash(p) % 360},45%,22%),#0a0a12)`);
 const T = (ep, p) => API.tmdb(ep, p);
 let toastT; const toast = (t, undo) => { const e = $('#toast'); e.textContent = t; if (undo) e.append(el('button', { onclick: () => { undo(); e.classList.remove('on'); } }, 'Desfazer')); e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), undo ? 7000 : 3200); };
 const ask = (msg, yes = 'Sim', no = 'Não') => new Promise(res => { const d = el('div', { class: 'ask' }, el('div', { class: 'askbox' }, el('p', {}, msg), el('div', { class: 'btns' }, el('button', { class: 'btn red', onclick: () => { d.remove(); res(true); } }, yes), el('button', { class: 'btn ghost', onclick: () => { d.remove(); res(false); } }, no)))); document.body.append(d); });
@@ -30,6 +30,7 @@ const isAnime = i => !!(i && (i.anime || (i.genres?.includes(16) && i.lang === '
 function remember(it) { CAT[it.key] = it; if (ST.items[it.key]) ST.items[it.key] = slim(it); return it; }
 const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const keep = it => { ST.items[it.key] = slim(it); return it; };
+const LEVE = document.documentElement.classList.contains('phone');   // celular: carrega menos coisa
 const posterSrc = it => ST.covers[it.key] || it.img || IMG(it.poster, 'w342');
 function paint(d, it) {
   const src = posterSrc(it);
@@ -191,7 +192,7 @@ function card(it, o = {}) {
   const c = el('div', { class: 'card', 'data-key': it.key, onclick: () => (o.pick ? o.pick(it, c) : openDetails(it)) }, p, el('div', { class: 'cbadge' }, s ? '✓' : ''),
     s?.rating ? el('div', { class: 'cstars' }, '★ ' + s.rating) : it.mal ? el('div', { class: 'cstars cmal' }, (it.src === 'anilist' ? 'AL ' : 'MAL ') + it.mal.toFixed(1)) : null,
     ratio ? el('div', { class: 'cprog' }, el('i', { style: `width:${ratio * 100}%` })) : null,
-    el('div', { class: 'cover' }, el('b', {}, it.title), el('div', { class: 'btns' },
+    LEVE ? null : el('div', { class: 'cover' }, el('b', {}, it.title), el('div', { class: 'btns' },
       cardBtn('play', 'Assistir', () => (it.type === 'tv' || it.type === 'anime' ? openDetails(it) : play(it))),
       el('div', { class: 'tools' },
         cardBtn(ST.list.includes(it.key) ? 'inlist' : 'add', 'Minha lista', () => toggleList(it)),
@@ -241,10 +242,16 @@ function row(title, loader, o = {}) {
     el('button', { class: 'arrow r', onclick: () => sc.scrollBy({ left: sc.clientWidth * 0.85 }) }, '›')));
   const run = () => {
     sc.innerHTML = ''; if (o.showError) sc.append(el('div', { class: 'empty', style: 'margin:10px 4vw;font-size:14px' }, 'Carregando…'));
-    Promise.resolve().then(loader).then(items => { sc.innerHTML = ''; if (!items?.length) return o.showError ? sc.append(el('div', { class: 'empty', style: 'margin:10px 4vw;font-size:14px' }, 'Nada encontrado nesta lista.')) : sec.remove(); items.forEach(i => sc.append((o.make || card)(i, o))); })
+    Promise.resolve().then(loader).then(items => { sc.innerHTML = ''; if (LEVE && !o.showError) items = items?.slice(0, 15); if (!items?.length) return o.showError ? sc.append(el('div', { class: 'empty', style: 'margin:10px 4vw;font-size:14px' }, 'Nada encontrado nesta lista.')) : sec.remove(); items.forEach(i => sc.append((o.make || card)(i, o))); })
       .catch(e => { if (!o.showError) return sec.remove(); sc.innerHTML = ''; sc.append(el('div', { class: 'empty', style: 'margin:10px 4vw;font-size:14px' }, 'Não consegui carregar agora: ' + (e.message || e) + '  ', el('button', { onclick: run }, 'Tentar de novo'))); });
   };
-  run();
+  // no celular a fileira só busca e desenha quando chega perto da tela
+  if (!LEVE) run();
+  else setTimeout(() => {
+    const raiz = sec.closest('#main'); if (!raiz) return run();
+    const io = new IntersectionObserver(v => { if (v.some(x => x.isIntersecting)) { io.disconnect(); run(); } }, { root: raiz, rootMargin: '300px 0px' });
+    io.observe(sec);
+  });
   return sec;
 }
 // recomendações: produções indianas e turcas só aparecem para quem já assiste (2 títulos ou mais)

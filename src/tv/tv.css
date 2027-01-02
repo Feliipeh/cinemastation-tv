@@ -111,3 +111,13 @@ html.tvapp:not(.phone) .scroller{padding-top:18px;padding-bottom:22px}
 .trilha.com>.capa{grid-column:1;grid-row:1 / span 200;align-self:start;position:sticky;top:12px;width:220px;height:220px;border-radius:12px;box-shadow:0 18px 40px #000a}
 html.phone .trilha.com{display:block}
 html.phone .trilha.com>.capa{display:block;position:static;width:180px;height:180px;margin:0 auto 14px}
+
+/* celular leve e limpo: sem sombras nem enfeites, destaque curto, barra de baixo só com o nome da aba atual */
+html.phone *,html.phone *::before,html.phone *::after{box-shadow:none!important;text-shadow:none!important}
+html.phone body,html.phone #nav,html.phone #tabs{background:#08080c!important}
+html.phone .grain,html.phone .hero p{display:none!important}
+html.phone .hero{height:42vh;min-height:280px}
+html.phone .row{content-visibility:auto;contain-intrinsic-size:auto 220px}
+html.phone .row .scroller:empty{min-height:170px}
+html.phone #tabs a{font-size:0!important;justify-content:center;min-height:44px}
+html.phone #tabs a.on{font-size:10px!important}
