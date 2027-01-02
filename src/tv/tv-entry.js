@@ -593,7 +593,7 @@ addEventListener('DOMContentLoaded', () => {
     for (const p of partes) {
       const h = /^(=+)\s*(.*?)\s*=+/.exec(p); if (!h) continue;
       if (nivel && h[1].length <= nivel) nivel = 0;
-      if (!nivel && /music|soundtrack|songs/i.test(h[2])) nivel = h[1].length;
+      if (!nivel && /music|soundtrack|songs|track listing/i.test(h[2])) nivel = h[1].length;
       if (nivel) musica += p;
     }
     const achou = [];
@@ -613,16 +613,18 @@ addEventListener('DOMContentLoaded', () => {
       const textos = await Promise.all(paginas.map(page => wiki({ action: 'parse', page, prop: 'wikitext', redirects: 1 })));
       return textos.map(x => x.parse?.wikitext?.['*'] || '').filter(x => x.includes(String(ano))).flatMap(x => daWiki(/\(.*soundtrack.*\)|Track listing/i.test(x.slice(0, 300)) ? '== Music ==\n' + x : x));
     })().catch(() => []);
+    let capa = '';
     const pAlbum = (async () => {
       const albuns = await itunes(`search?entity=album&limit=15&term=${encodeURIComponent(nome + ' soundtrack')}`);
       const a = albuns.find(x => limpo(x.collectionName).startsWith(alvo) && /soundtrack|motion picture|score|music from/i.test(x.collectionName) && (it.type === 'tv' || Math.abs(new Date(x.releaseDate).getFullYear() - ano) <= 1));
       if (!a) return [];
+      capa = String(a.artworkUrl100 || '').replace('100x100', '600x600');
       return (await itunes(`lookup?id=${a.collectionId}&entity=song&limit=100`)).filter(x => x.trackName).map(x => ({ nome: x.trackName, artista: x.artistName, previa: x.previewUrl }));
     })();
     const [w, album] = await Promise.all([pWiki, pAlbum]), unicas = new Map();
     for (const f of [...album, ...w]) { const k = limpo(f.nome.replace(/\(.*?\)/g, '')); if (k && !unicas.has(k)) unicas.set(k, f); }
     const slug = limpo(nome).replace(/ /g, '-');
-    return { faixas: [...unicas.values()], tunefind: `https://www.tunefind.com/${it.type === 'tv' ? 'show/' + slug : 'movie/' + slug + '-' + ano}` };
+    return { capa, faixas: [...unicas.values()], tunefind: `https://www.tunefind.com/${it.type === 'tv' ? 'show/' + slug : 'movie/' + slug + '-' + ano}` };
   };
   const abrir = async (it, caixa) => {
     const velha = caixa.querySelector('.trilha'); if (velha) { velha.remove(); som.pause(); return; }
@@ -633,6 +635,7 @@ addEventListener('DOMContentLoaded', () => {
     if (!sec.isConnected) return;
     sec.lastChild.textContent = !r ? 'Não consegui buscar agora. Tente de novo.' : r.faixas.length ? `${r.faixas.length} músicas encontradas (a lista pode não estar completa). As com ♪ têm prévia.` : 'Não achei músicas nas fontes gratuitas.';
     if (!r) return;
+    if (r.capa) { const c = no('img', '', 'capa'); c.alt = 'Capa do álbum'; c.onerror = () => { c.remove(); sec.classList.remove('com'); }; c.src = r.capa; sec.classList.add('com'); sec.prepend(c); }
     for (const f of r.faixas) {
       const b = no('button', `${f.previa ? '♪  ' : ''}${f.nome}${f.artista ? '  ·  ' + f.artista : ''}`, 'faixa');
       b.onclick = () => {
