@@ -540,3 +540,35 @@ addEventListener('DOMContentLoaded', async () => {
   const ok = el('button', { class: 'btn red', onclick: () => box.remove() }, 'Fechar');
   box.insertBefore(ok, box.children[2]); document.body.append(box); ok.focus();
 });
+
+// ---------------- TV: painel do título em foco (as fileiras ficam embaixo) ----------------
+if (!PHONE) addEventListener('DOMContentLoaded', () => {
+  const main = document.getElementById('main'), box = document.createElement('div');
+  box.id = 'tvinfo'; document.body.append(box);
+  let atual = '', espera = 0;
+  const mostrar = it => {
+    if (it.key === atual) return; atual = it.key;
+    const no = (tag, txt, cls) => { const e = document.createElement(tag); e.textContent = txt || ''; if (cls) e.className = cls; return e; };
+    const art = no('div', '', 'art'), h = no('h1', it.title), src = it.backdrop || it.img || it.poster;
+    if (src) art.style.backgroundImage = `url("${/^https?:/.test(src) ? src : 'https://image.tmdb.org/t/p/w1280' + src}")`;
+    const meta = [it.year, it.vote ? '★ ' + Number(it.vote).toFixed(1) : '', it.type === 'movie' ? 'Filme' : it.type === 'tv' ? 'Série' : 'Anime'].filter(Boolean).join('   ');
+    box.replaceChildren(art, h, no('small', meta), no('p', it.overview));
+    if (it.type !== 'anime' && typeof logoFor === 'function') Promise.resolve(logoFor(it)).then(url => {
+      if (!url || atual !== it.key) return;
+      const img = new Image(); img.alt = it.title; img.onload = () => h.replaceChildren(img); img.src = url;
+    }).catch(() => {});
+  };
+  const item = el => el && (CAT[el.dataset.key] || ST?.items?.[el.dataset.key]);
+  const ajustar = () => {
+    const primeiro = main.querySelector('.row [data-key]');
+    document.documentElement.classList.toggle('browse', !!primeiro);
+    if (!primeiro) atual = '';
+    else if (!atual && item(primeiro)) mostrar(item(primeiro));
+  };
+  new MutationObserver(ajustar).observe(main, { childList: true, subtree: true });
+  addEventListener('focusin', e => {
+    const it = main.contains(e.target) && item(e.target.closest('[data-key]'));
+    if (!it) return;
+    clearTimeout(espera); espera = setTimeout(() => mostrar(it), 150);   // não carrega imagem a cada toque na seta
+  });
+});
