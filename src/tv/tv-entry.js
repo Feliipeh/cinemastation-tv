@@ -572,3 +572,85 @@ if (!PHONE) addEventListener('DOMContentLoaded', () => {
     clearTimeout(espera); espera = setTimeout(() => mostrar(it), 150);   // não carrega imagem a cada toque na seta
   });
 });
+
+// ---------------- Trilha do filme: Wikipédia (em inglês) + álbum do iTunes, tudo de graça ----------------
+addEventListener('DOMContentLoaded', () => {
+  const modal = document.getElementById('modal'), cache = new Map(), som = new Audio();
+  const limpo = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const no = (tag, txt, cls) => { const e = document.createElement(tag); if (txt) e.textContent = txt; if (cls) e.className = cls; return e; };
+  const wiki = p => fetch('https://en.wikipedia.org/w/api.php?format=json&origin=*&' + new URLSearchParams(p)).then(r => r.json());
+  // iTunes via JSONP: funciona na WebView sem depender de CORS
+  const itunes = url => new Promise(ok => {
+    const nome = '_it' + Math.random().toString(36).slice(2), s = document.createElement('script');
+    const fim = v => { clearTimeout(t); s.remove(); window[nome] = () => {}; ok(v); };
+    const t = setTimeout(() => fim([]), 9000);
+    window[nome] = r => fim(r.results || []); s.onerror = () => fim([]);
+    s.src = `https://itunes.apple.com/${url}&callback=${nome}`; document.head.append(s);
+  });
+  const daWiki = texto => {
+    const t = texto.replace(/<ref[^>]*\/>|<ref[\s\S]*?<\/ref>|<!--[\s\S]*?-->/g, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/''+/g, '');
+    const partes = t.split(/^(?==)/m); let nivel = 0, musica = '';
+    for (const p of partes) {
+      const h = /^(=+)\s*(.*?)\s*=+/.exec(p); if (!h) continue;
+      if (nivel && h[1].length <= nivel) nivel = 0;
+      if (!nivel && /music|soundtrack|songs/i.test(h[2])) nivel = h[1].length;
+      if (nivel) musica += p;
+    }
+    const achou = [];
+    for (const m of musica.matchAll(/["“]([^"“”\n]{2,80})["”],?\s*(?:[-–—]|(?:(?:written and )?performed |written )?by\b)\s*([^\n<{(;|"]{2,60})/g)) achou.push({ nome: m[1], artista: m[2].replace(/[,.]\s*$/, '').trim() });
+    for (const m of musica.matchAll(/\|\s*title(\d+)\s*=\s*([^\n|}]+)/g)) {
+      const a = new RegExp(`\\|\\s*(?:extra|artist)${m[1]}\\s*=\\s*([^\\n|}]+)`).exec(musica.slice(m.index, m.index + 400));
+      achou.push({ nome: m[2].trim(), artista: a ? a[1].trim() : '' });
+    }
+    return achou;
+  };
+  const buscar = async it => {
+    const d = await T(`/${it.type}/${it.id}`), nome = d.original_language === 'en' ? d.original_title || d.original_name : (await T(`/${it.type}/${it.id}`, { language: 'en-US' })).title || it.title;
+    const ano = Number(String(d.release_date || d.first_air_date || it.year || '').slice(0, 4)), alvo = limpo(nome);
+    const pWiki = (async () => {
+      const r = await wiki({ action: 'query', list: 'search', srlimit: 6, srsearch: `${nome} ${ano} ${it.type === 'tv' ? 'TV series' : 'film'} soundtrack` });
+      const paginas = (r.query?.search || []).map(x => x.title).filter(x => limpo(x.replace(/\(.*\)/, '')).replace(/ soundtrack$/, '') === alvo).slice(0, 2);
+      const textos = await Promise.all(paginas.map(page => wiki({ action: 'parse', page, prop: 'wikitext', redirects: 1 })));
+      return textos.map(x => x.parse?.wikitext?.['*'] || '').filter(x => x.includes(String(ano))).flatMap(x => daWiki(/\(.*soundtrack.*\)|Track listing/i.test(x.slice(0, 300)) ? '== Music ==\n' + x : x));
+    })().catch(() => []);
+    const pAlbum = (async () => {
+      const albuns = await itunes(`search?entity=album&limit=15&term=${encodeURIComponent(nome + ' soundtrack')}`);
+      const a = albuns.find(x => limpo(x.collectionName).startsWith(alvo) && /soundtrack|motion picture|score|music from/i.test(x.collectionName) && (it.type === 'tv' || Math.abs(new Date(x.releaseDate).getFullYear() - ano) <= 1));
+      if (!a) return [];
+      return (await itunes(`lookup?id=${a.collectionId}&entity=song&limit=100`)).filter(x => x.trackName).map(x => ({ nome: x.trackName, artista: x.artistName, previa: x.previewUrl }));
+    })();
+    const [w, album] = await Promise.all([pWiki, pAlbum]), unicas = new Map();
+    for (const f of [...album, ...w]) { const k = limpo(f.nome.replace(/\(.*?\)/g, '')); if (k && !unicas.has(k)) unicas.set(k, f); }
+    const slug = limpo(nome).replace(/ /g, '-');
+    return { faixas: [...unicas.values()], tunefind: `https://www.tunefind.com/${it.type === 'tv' ? 'show/' + slug : 'movie/' + slug + '-' + ano}` };
+  };
+  const abrir = async (it, caixa) => {
+    const velha = caixa.querySelector('.trilha'); if (velha) { velha.remove(); som.pause(); return; }
+    const sec = no('div', '', 'sect trilha'); sec.append(no('h3', 'Trilha sonora'), no('p', 'Procurando as músicas…'));
+    caixa.querySelector('.mhead').after(sec); sec.scrollIntoView({ block: 'nearest' });
+    let r = cache.get(it.key);
+    if (!r) { try { r = await buscar(it); } catch { r = null; } if (r?.faixas.length) cache.set(it.key, r); }
+    if (!sec.isConnected) return;
+    sec.lastChild.textContent = !r ? 'Não consegui buscar agora. Tente de novo.' : r.faixas.length ? `${r.faixas.length} músicas encontradas (a lista pode não estar completa). As com ♪ têm prévia.` : 'Não achei músicas nas fontes gratuitas.';
+    if (!r) return;
+    for (const f of r.faixas) {
+      const b = no('button', `${f.previa ? '♪  ' : ''}${f.nome}${f.artista ? '  ·  ' + f.artista : ''}`, 'faixa');
+      b.onclick = () => {
+        if (!f.previa) return;
+        const tocando = b.classList.contains('on') && !som.paused; som.pause();
+        sec.querySelectorAll('.faixa.on').forEach(x => x.classList.remove('on'));
+        if (!tocando) { som.src = f.previa; som.play().catch(() => {}); b.classList.add('on'); }
+      };
+      sec.append(b);
+    }
+    if (PHONE) { const a = no('button', 'Não achou a música? Ver no Tunefind', 'faixa'); a.onclick = () => window.open(r.tunefind, '_blank'); sec.append(a); }
+    else { const q = no('img', '', 'qr'); q.src = 'https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=8&data=' + encodeURIComponent(r.tunefind); sec.append(no('p', 'Não achou a música? Aponte o celular para ver no Tunefind.'), q); }
+  };
+  new MutationObserver(() => {
+    const acoes = modal.querySelector('.macts'), it = CAT[MODAL_KEY] || ST?.items?.[MODAL_KEY];
+    if (!acoes) return som.pause();
+    if (!it || it.type === 'anime' || acoes.querySelector('.trilhabtn')) return;
+    const b = no('button', '♫  Trilha', 'btn ghost trilhabtn'); b.onclick = () => abrir(it, modal.querySelector('.mbox'));
+    acoes.append(b);
+  }).observe(modal, { childList: true, subtree: true });
+});

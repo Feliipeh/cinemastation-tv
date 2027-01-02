@@ -100,3 +100,8 @@ html.phone .row h2{font-size:17px}
 html.phone .scroller{scroll-snap-type:x proximity;scroll-padding-left:4vw;padding-bottom:10px}
 html.phone .scroller>*{scroll-snap-align:start}
 html.tvapp:not(.phone) .scroller{padding-top:18px;padding-bottom:22px}
+
+/* trilha do filme */
+.trilha .faixa{display:block;width:100%;text-align:left;padding:12px 16px;margin:0 0 6px;border:0;border-radius:10px;background:#ffffff0f;color:inherit;font:inherit}
+.trilha .faixa.on{background:#ff8a6533;color:#ff8a65}
+.trilha .qr{width:160px;height:160px;border-radius:8px}
